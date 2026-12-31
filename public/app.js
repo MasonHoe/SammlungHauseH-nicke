@@ -180,6 +180,41 @@ function bindSearch(onChange, cat = null) {
 const hasLookup = () => S.cats.some(c => c.lookup);
 const barcodeVariants = code => (code.length === 12 ? [code, '0' + code] : code.length === 13 && code[0] === '0' ? [code, code.slice(1)] : [code]);
 
+// MusicBrainz fragt der Browser selbst ab (der Server liefert nur die Adresse): Die Datenbank drosselt
+// pro IP, und der Server teilt sich seine mit vielen anderen.
+async function mbGet(url) {
+  if (!url.startsWith('https://musicbrainz.org/ws/2/')) throw new Error('Unerwartete Adresse');
+  for (let i = 0; i < 3; i++) {
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (res.ok) return res.json();
+    if (res.status !== 503) break;
+    await new Promise(r => setTimeout(r, 1200));
+  }
+  throw new Error('MusicBrainz antwortet gerade nicht');
+}
+
+async function runTasks(r, barcode = '') {
+  for (const t of r.tasks || []) {
+    try {
+      const body = await mbGet(t.url);
+      const m = await api('/lookup/map', { method: 'POST', body: { kind: t.kind, category_id: t.category_id, body, barcode } });
+      r.suggestions.unshift(...m.suggestions);
+    } catch { r.notes.push('MusicBrainz ist gerade nicht erreichbar'); }
+  }
+  return r;
+}
+
+const lookupText = (q, { catId = null, artist = '' } = {}) =>
+  api(`/lookup?q=${encodeURIComponent(q)}${catId ? `&category=${catId}` : ''}${artist ? `&artist=${encodeURIComponent(artist)}` : ''}`).then(r => runTasks(r));
+
+async function lookupBarcode(code, catId = null) {
+  const base = `/lookup?barcode=${code}${catId ? `&category=${catId}` : ''}`;
+  const r = await runTasks(await api(base), code);
+  if (r.suggestions.length || r.next !== 'product') return r;
+  const p = await api(`${base}&step=product`);
+  return { ...p, notes: [...p.notes] };
+}
+
 let lookupSeq = 0, lookupTimer = null;
 function onlineSuggest(q, { catId = null, artist = '' } = {}, cb) {
   clearTimeout(lookupTimer);
@@ -188,7 +223,7 @@ function onlineSuggest(q, { catId = null, artist = '' } = {}, cb) {
   if (text.length < 3 || S.offline) return cb(null);
   lookupTimer = setTimeout(async () => {
     try {
-      const r = await api(`/lookup?q=${encodeURIComponent(text)}${catId ? `&category=${catId}` : ''}${artist ? `&artist=${encodeURIComponent(artist)}` : ''}`);
+      const r = await lookupText(text, { catId, artist });
       if (seq === lookupSeq) cb(r);
     } catch { if (seq === lookupSeq) cb(null); }
   }, 550);
@@ -243,7 +278,7 @@ async function scanFlow(cat = null) {
   if (S.offline) return toast('Zu diesem Code ist nichts eingetragen (offline, daher ohne Online-Suche)');
   toast('Nicht unter diesem Code eingetragen – suche online …');
   let r = null;
-  try { r = await api(`/lookup?barcode=${code}${cat ? `&category=${cat.id}` : ''}`); } catch { /* ohne Vorschlag weiter */ }
+  try { r = await lookupBarcode(code, cat ? cat.id : null); } catch { /* ohne Vorschlag weiter */ }
   const list = r ? r.suggestions : [];
   const known = list.map(existing).find(Boolean);
   if (known) {
@@ -656,7 +691,7 @@ function itemDialog({ item = null, catId = null, status = 'owned', title = '', d
       similar();
       if (S.offline) return;
       try {
-        const r = await api(`/lookup?barcode=${code}&category=${cat.id}`);
+        const r = await lookupBarcode(code, cat.id);
         if (!dlg.open || !r.suggestions.length) { if (dlg.open && !form.elements.title.value.trim()) toast('Zu diesem Code war online nichts zu finden'); return; }
         if (!form.elements.title.value.trim()) pick(r.suggestions[0]); else { sugg = r.suggestions; drawSugg(); }
       } catch { /* ohne Vorschlag weiter */ }

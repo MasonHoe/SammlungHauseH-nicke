@@ -237,37 +237,35 @@ function toSuggestion(cat, s, barcode = '') {
 router.get('/lookup', wrap(async (req, res) => {
   const cats = await db.many(`SELECT ${CAT_COLS} FROM categories ORDER BY sort, id`);
   const preferred = cats.find(c => c.id === (parseInt(req.query.category, 10) || 0)) || null;
-  const suggestions = [], notes = [];
+  const suggestions = [], notes = [], tasks = [];
   const settle = async (label, promise, onOk) => {
     try { onOk(await promise); } catch (e) {
-      if (!e.busy) console.error(`Lookup ${label}:`, e.message);
-      notes.push(e.limit || e.busy ? e.message : `${label} ist gerade nicht erreichbar`);
+      console.error(`Lookup ${label}:`, e.message);
+      notes.push(e.limit ? e.message : `${label} ist gerade nicht erreichbar`);
     }
   };
 
   if (req.query.barcode !== undefined) {
     const code = normalizeBarcode(req.query.barcode);
     if (!code) return bad(res, 'Barcode ungültig');
+    // 1. Schritt: Musikdatenbank (fragt der Browser selbst ab, siehe lookup.js)
     const musicCat = preferred && preferred.lookup === 'music' ? preferred : cats.find(c => c.lookup === 'music');
-    const tasks = [];
-    if (musicCat && (!preferred || preferred.lookup === 'music')) {
-      tasks.push(settle('MusicBrainz', lookup.musicBarcode(code), list => list.forEach(s => suggestions.push(toSuggestion(musicCat, s, code)))));
+    if (musicCat && (!preferred || preferred.lookup === 'music') && req.query.step !== 'product') {
+      tasks.push({ kind: 'mb-barcode', category_id: musicCat.id, url: lookup.musicBarcodeUrl(code) });
+      return res.json({ barcode: code, suggestions, notes, tasks, next: 'product' });
     }
-    await Promise.all(tasks);
-    // Produktdatenbank nur, wenn die Musikdatenbank nichts kennt – das Tageskontingent ist klein
-    if (!suggestions.length) {
-      await settle('Produktdatenbank', lookup.productBarcode(code), list => {
-        for (const s of list) {
-          const cat = preferred || guessCategory(cats, s) || cats[0];
-          if (cat) suggestions.push(toSuggestion(cat, s, code));
-        }
-      });
-    }
-    return res.json({ barcode: code, variants: barcodeVariants(code), suggestions, notes });
+    // 2. Schritt: Produktdatenbank – nur wenn die Musikdatenbank nichts kennt, das Tageskontingent ist klein
+    await settle('Produktdatenbank', lookup.productBarcode(code), list => {
+      for (const s of list) {
+        const cat = preferred || guessCategory(cats, s) || cats[0];
+        if (cat) suggestions.push(toSuggestion(cat, s, code));
+      }
+    });
+    return res.json({ barcode: code, suggestions, notes, tasks });
   }
 
   const q = str(req.query.q, 120);
-  if (q.length < 3) return res.json({ suggestions, notes });
+  if (q.length < 3) return res.json({ suggestions, notes, tasks });
   // Ohne Kategorie (Suche auf der Startseite): je Quelle die passendste Kategorie
   const firstOf = kind => {
     const list = cats.filter(c => c.lookup === kind);
@@ -276,14 +274,24 @@ router.get('/lookup', wrap(async (req, res) => {
   const targets = preferred ? [preferred] : ['music', 'boardgame'].map(firstOf).filter(Boolean);
   await Promise.all(targets.map(cat => {
     if (cat.lookup === 'music') {
-      return settle('MusicBrainz', lookup.musicSearch(q, preferred ? str(req.query.artist, 120) : ''), list => list.forEach(s => suggestions.push(toSuggestion(cat, s))));
+      const url = lookup.musicSearchUrl(q, preferred ? str(req.query.artist, 120) : '');
+      if (url) tasks.push({ kind: 'mb-search', category_id: cat.id, url });
+      return null;
     }
     if (cat.lookup === 'boardgame') {
       return settle('Spieledatenbank', lookup.gameSearch(q), list => list.forEach(s => suggestions.push(toSuggestion(cat, s))));
     }
     return null;
   }));
-  res.json({ suggestions, notes });
+  res.json({ suggestions, notes, tasks });
+}));
+
+// Antwort von MusicBrainz (vom Browser geholt) auf die Felder der Kategorie abbilden
+router.post('/lookup/map', wrap(async (req, res) => {
+  const cat = await db.one(`SELECT ${CAT_COLS} FROM categories WHERE id = $1`, [parseInt(req.body.category_id, 10) || 0]);
+  if (!cat) return bad(res, 'Kategorie nicht gefunden', 404);
+  const code = normalizeBarcode(req.body.barcode);
+  res.json({ suggestions: lookup.mapMusic(req.body.kind, req.body.body).map(s => toSuggestion(cat, s, code)) });
 }));
 
 // ---------- Export ----------

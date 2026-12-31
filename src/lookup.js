@@ -2,12 +2,16 @@
 // Barcodes allgemein (UPCitemdb, kostenloser Zugang ohne Schlüssel, 100 Abfragen pro Tag und IP).
 // Jede Quelle liefert einheitlich { title, attrs, hint, source } – die Zuordnung zu den Feldern
 // einer Kategorie macht lib.applyAttrs.
+//
+// MusicBrainz wird NICHT vom Server abgefragt: Railway teilt sich ausgehende IP-Adressen, und
+// MusicBrainz drosselt pro IP (gemessen: rund drei von vier Anfragen kamen mit 503 zurück).
+// Der Server baut deshalb nur die Abfrage-URL, der Browser holt die Antwort selbst (CORS ist
+// erlaubt, gezählt wird dann die IP des Geräts) und schickt sie zum Zuordnen an /api/lookup/map.
 
 const { barcodeVariants, cleanProductTitle } = require('./lib');
 
 const CONTACT = process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : 'private Sammlungs-App';
 const UA = `Sammlung/0.2 ( ${CONTACT} )`;
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------- Cache (im Speicher, 24 Stunden) ----------
 const cache = new Map();
@@ -37,30 +41,7 @@ const getJson = async (url, opts) => (await request(url, opts)).json();
 // Suchtext in einzelne Wörter ohne Lucene-Sonderzeichen zerlegen
 const words = q => String(q ?? '').toLowerCase().replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 8);
 
-// ---------- MusicBrainz (höchstens eine Anfrage pro Sekunde) ----------
-let mbChain = Promise.resolve(), mbLast = 0, mbWaiting = 0;
-function mbQueue(fn) {
-  if (mbWaiting >= 4) return Promise.reject(Object.assign(new Error('MusicBrainz ist gerade beschäftigt'), { busy: true }));
-  mbWaiting++;
-  const run = async () => {
-    const wait = mbLast + 1100 - Date.now();
-    if (wait > 0) await sleep(wait);
-    mbLast = Date.now();
-    try {
-      try { return await fn(); } catch (e) {
-        // 503 = MusicBrainz drosselt gerade: einmal kurz warten und wiederholen
-        if (e.status !== 503) throw e;
-        await sleep(1500);
-        mbLast = Date.now();
-        return await fn();
-      }
-    } finally { mbWaiting--; }
-  };
-  const p = mbChain.then(run, run);
-  mbChain = p.catch(() => {});
-  return p;
-}
-
+// ---------- MusicBrainz: Abfrage-URLs und Zuordnung ----------
 const credit = ac => (Array.isArray(ac) ? ac.map(a => `${a.name || (a.artist && a.artist.name) || ''}${a.joinphrase || ''}`).join('').trim() : '');
 
 function mapReleaseGroup(rg) {
@@ -102,29 +83,29 @@ function dedupe(list, max) {
   return out;
 }
 
+const MB = 'https://musicbrainz.org/ws/2';
+
 /** Alben zum getippten Text; ist der Künstler schon eingetragen, wird nur bei ihm gesucht. */
-function musicSearch(q, artist = '') {
+function musicSearchUrl(q, artist = '') {
   const w = words(q);
-  if (!w.length) return Promise.resolve([]);
+  if (!w.length) return '';
   const last = w.length - 1;
   const parts = w.map((t, i) => {
     const term = i === last && t.length >= 2 ? `${t}*` : t;
     return artist ? `releasegroup:${term}` : `(releasegroup:${term} OR artist:${term})`;
   });
   for (const t of words(artist)) parts.push(`artist:${t}`);
-  const query = parts.join(' AND ');
-  return cached(`mb:rg:${query}`, () => mbQueue(async () => {
-    const d = await getJson(`https://musicbrainz.org/ws/2/release-group?fmt=json&limit=12&query=${encodeURIComponent(query)}`);
-    return dedupe((d['release-groups'] || []).map(mapReleaseGroup), 6);
-  }));
+  return `${MB}/release-group?fmt=json&limit=12&query=${encodeURIComponent(parts.join(' AND '))}`;
 }
 
-function musicBarcode(code) {
-  const query = `barcode:(${barcodeVariants(code).join(' OR ')})`;
-  return cached(`mb:bc:${code}`, () => mbQueue(async () => {
-    const d = await getJson(`https://musicbrainz.org/ws/2/release?fmt=json&limit=5&query=${encodeURIComponent(query)}`);
-    return dedupe((d.releases || []).map(mapRelease), 3);
-  }));
+const musicBarcodeUrl = code => `${MB}/release?fmt=json&limit=5&query=${encodeURIComponent(`barcode:(${barcodeVariants(code).join(' OR ')})`)}`;
+
+/** Antwort von MusicBrainz (vom Browser geholt) in Vorschläge umwandeln. */
+function mapMusic(kind, body) {
+  if (!body || typeof body !== 'object') return [];
+  if (kind === 'mb-search') return dedupe((Array.isArray(body['release-groups']) ? body['release-groups'] : []).slice(0, 25).map(mapReleaseGroup), 6);
+  if (kind === 'mb-barcode') return dedupe((Array.isArray(body.releases) ? body.releases : []).slice(0, 25).map(mapRelease), 3);
+  return [];
 }
 
 // ---------- UPCitemdb: Barcode → Produktname ----------
@@ -248,43 +229,13 @@ function gameSearch(q) {
   return cached(`game:${token ? 'bgg' : 'wd'}:${text.toLowerCase()}`, async () => dedupe(token ? await bggSearch(text, token) : await wikidataSearch(text), 6));
 }
 
-// DIAG (vorübergehend): welche Abfrageform verträgt die MusicBrainz-Suche?
-async function diag() {
-  const forms = {
-    P_plain: ['release', 'pink floyd wall'],
-    O_or: ['release', '(release:pink OR artist:pink) AND (release:floyd OR artist:floyd) AND (release:wal* OR artist:wal*)'],
-    F_fielded: ['release', 'release:wal* AND artist:pink AND artist:floyd'],
-    T_title: ['release', 'release:abbey AND release:roa*'],
-    G_group: ['release-group', 'releasegroup:abbey AND releasegroup:roa*']
-  };
-  const variants = {};
-  for (let i = 1; i <= 3; i++) for (const [k, v] of Object.entries(forms)) variants[`${k}_${i}`] = v;
-  const out = {};
-  for (const [k, [ent, q]] of Object.entries(variants)) {
-    await sleep(2500);
-    try {
-      const res = await fetch(`https://musicbrainz.org/ws/2/${ent}?fmt=json&limit=5&query=${encodeURIComponent(q)}`, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(12000) });
-      const body = await res.text();
-      let info = body.slice(0, 160);
-      try { const d = JSON.parse(body); const l = d['release-groups'] || d.releases; if (l) info = l.slice(0, 4).map(r => `${r.title} – ${credit(r['artist-credit'])} (${r.date || r['first-release-date'] || ''}; ${(r.media || []).map(m => m.format).join('+')}; ${(r['release-group'] || {})['primary-type'] || r['primary-type'] || ''})`).join(' | '); } catch { /* Rohtext */ }
-      out[k] = `${res.status}${res.status === 200 ? ': ' + info.slice(0, 90) : ''}`;
-    } catch (e) { out[k] = `Fehler ${e.message}`; }
-  }
-  return out;
-}
-
-/** Beim Start einmal prüfen, ob die Quellen antworten – das Ergebnis steht im Log. */
+/** Beim Start einmal prüfen, ob die vom Server abgefragten Quellen antworten – das Ergebnis steht im Log. */
 async function selfTest() {
-  const first = list => (list[0] ? `${list.length} Treffer, z. B. „${list[0].title}“ ${JSON.stringify(list[0].attrs)}` : 'keine Treffer');
-  const out = {};
-  for (const [name, fn] of [
-    ['Musik-Suche', () => musicSearch('abbey road')],
-    ['Musik-Barcode', () => musicBarcode('888837168618')],
-    [`Spiele (${process.env.BGG_TOKEN ? 'BoardGameGeek' : 'Wikidata'})`, () => gameSearch('Catan')]
-  ]) {
-    try { out[name] = first(await fn()); } catch (e) { out[name] = `Fehler: ${e.message}`; }
-  }
-  return out;
+  const name = `Spiele (${process.env.BGG_TOKEN ? 'BoardGameGeek' : 'Wikidata'})`;
+  try {
+    const list = await gameSearch('Catan');
+    return { [name]: list[0] ? `${list.length} Treffer, z. B. „${list[0].title}“ ${JSON.stringify(list[0].attrs)}` : 'keine Treffer' };
+  } catch (e) { return { [name]: `Fehler: ${e.message}` }; }
 }
 
-module.exports = { musicSearch, musicBarcode, productBarcode, gameSearch, selfTest, diag, mapRelease, mapReleaseGroup, words };
+module.exports = { musicSearchUrl, musicBarcodeUrl, mapMusic, productBarcode, gameSearch, selfTest, mapRelease, mapReleaseGroup, words };

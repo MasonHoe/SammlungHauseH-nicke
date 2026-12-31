@@ -19,26 +19,34 @@ test('Barcode: Prüfziffer und Varianten', () => {
   assert.deepEqual(lib.barcodeVariants('0888837168618'), ['0888837168618', '888837168618']);
 });
 
-test('Musik: Suche baut eine Abfrage je Wort, fasst Doppelte zusammen', async () => {
-  const r = await lookup.musicSearch('the wal');
-  assert.match(decodeURIComponent(log.at(-1)), /\(releasegroup:the OR artist:the\) AND \(releasegroup:wal\* OR artist:wal\*\)/);
+const fx = require('./fixtures');
+
+test('Musik: Abfrage je Wort, letzter Begriff offen; Antwort wird zusammengefasst und zugeordnet', () => {
+  const url = lookup.musicSearchUrl('the wal');
+  assert.ok(url.startsWith('https://musicbrainz.org/ws/2/release-group?'));
+  assert.match(decodeURIComponent(url), /\(releasegroup:the OR artist:the\) AND \(releasegroup:wal\* OR artist:wal\*\)/);
+  const r = lookup.mapMusic('mb-search', fx.releaseGroups);
   assert.deepEqual(r.map(x => x.title), ['The Wall', 'Watch the Throne']);
   assert.deepEqual(r[0].attrs, { artist: 'Pink Floyd', year: '1979' });
   assert.equal(r[1].attrs.artist, 'JAY‐Z & Kanye West');
   assert.deepEqual(lib.applyAttrs(platten.fields, r[0].attrs), { kuenstler: 'Pink Floyd', jahr: 1979 });
 });
 
-test('Musik: Sonderzeichen landen nicht in der Abfrage', async () => {
-  await lookup.musicSearch('AC/DC: "Back" (in) black!', 'AC/DC');
-  const q = decodeURIComponent(log.at(-1).split('query=')[1]);
+test('Musik: Sonderzeichen landen nicht in der Abfrage', () => {
+  const q = decodeURIComponent(lookup.musicSearchUrl('AC/DC: "Back" (in) black!', 'AC/DC').split('query=')[1]);
   assert.equal(q, 'releasegroup:ac AND releasegroup:dc AND releasegroup:back AND releasegroup:in AND releasegroup:black* AND artist:ac AND artist:dc');
+  assert.equal(lookup.musicSearchUrl(' ?! '), '');
 });
 
-test('Musik: Barcode liefert Künstler, Jahr, Label und das passende Format', async () => {
-  const [r] = await lookup.musicBarcode('888837168618');
+test('Musik: Barcode liefert Künstler, Jahr, Label und das passende Format', () => {
+  assert.match(decodeURIComponent(lookup.musicBarcodeUrl('888837168618')), /release\?.*query=barcode:\(888837168618 OR 0888837168618\)/);
+  const [r] = lookup.mapMusic('mb-barcode', fx.releases);
   assert.equal(r.title, 'Random Access Memories');
   assert.deepEqual(lib.applyAttrs(platten.fields, r.attrs), { kuenstler: 'Daft Punk', jahr: 2013, format: 'Doppel-LP', label: 'Columbia' });
-  assert.deepEqual(await lookup.musicBarcode('4002051692698'), []);
+  // unerwartete Eingaben vom Browser dürfen nichts kaputt machen
+  assert.deepEqual(lookup.mapMusic('mb-barcode', { releases: 'x' }), []);
+  assert.deepEqual(lookup.mapMusic('unsinn', fx.releases), []);
+  assert.deepEqual(lookup.mapMusic('mb-search', null), []);
 });
 
 test('Produkt: Titel aufgeräumt, Kategorie geraten, Reihe erkannt', async () => {

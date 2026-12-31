@@ -55,4 +55,4 @@ function mockFetch(log = []) {
   };
 }
 
-module.exports = { mockFetch };
+module.exports = { mockFetch, releaseGroups, releases };
