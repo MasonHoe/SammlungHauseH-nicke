@@ -1,5 +1,5 @@
 // Service Worker: App-Shell und Fotos offline aus dem Cache, API immer übers Netz.
-const VERSION = 'sammlung-v2';
+const VERSION = 'sammlung-v3';
 const IMAGES = 'sammlung-img';
 const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/scan.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 

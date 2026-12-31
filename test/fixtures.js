@@ -45,6 +45,8 @@ function mockFetch(log = []) {
     log.push(u);
     const json = body => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
     if (u.includes('itunes.apple.com/search')) return json(itunes);
+    if (u.includes('itunes.apple.com/lookup')) return json(u.includes('upc=602547048479') ? { resultCount: 1, results: [itunes.results[1]] } : { resultCount: 0, results: [] });
+    if (u.includes('api.deezer.com/album/upc:')) return json(u.endsWith('upc:5099902987613') ? { id: 1, title: 'The Dark Side of the Moon (2011 Remastered Version)', upc: '5099902987613', label: 'Pink Floyd Records', release_date: '1973-03-01', artist: { name: 'Pink Floyd' } } : { error: { type: 'DataException', message: 'no data', code: 800 } });
     if (u.includes('musicbrainz.org/ws/2/release')) return json(u.includes('0888837168618') || u.includes('888837168618') ? releases : { releases: [] });
     if (u.includes('upcitemdb.com')) return u.includes('4002051692698') ? json(upc) : { ok: false, status: 404, json: async () => ({}) };
     if (u.includes('wbsearchentities')) return json(wdSearch);
@@ -54,4 +56,4 @@ function mockFetch(log = []) {
   };
 }
 
-module.exports = { mockFetch, itunes, releases };
+module.exports = { mockFetch, itunes, releases, upc };

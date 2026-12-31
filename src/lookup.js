@@ -8,9 +8,12 @@
 //   Die Textsuche von MusicBrainz kam im Test (31.12.2026) von Server und Browser meist mit 503 zurück,
 //   deshalb läuft das Tippen über iTunes.
 // - Brett- und Kartenspiele: BoardGameGeek mit Token (BGG_TOKEN), sonst Wikidata
-// - Barcodes allgemein: UPCitemdb, kostenloser Zugang ohne Schlüssel (100 Abfragen pro Tag und IP)
+//   Kennt MusicBrainz den Code nicht, fragt der Server iTunes und Deezer nach dem Album zu diesem Code.
+// - Barcodes allgemein: UPCitemdb, kostenloser Zugang ohne Schlüssel (100 Abfragen pro Tag und IP).
+//   Auch das fragt zuerst der Browser ab: über die geteilte Server-IP war das Tageslimit schon beim
+//   ersten Versuch aufgebraucht. Der Server ist nur noch die Rückfallebene.
 
-const { barcodeVariants, cleanProductTitle } = require('./lib');
+const { barcodeVariants, cleanProductTitle, str } = require('./lib');
 
 const CONTACT = process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : 'private Sammlungs-App';
 const UA = `Sammlung/0.2 ( ${CONTACT} )`;
@@ -109,28 +112,71 @@ function albumSearch(q, artist = '') {
   });
 }
 
+// ---------- Album zum Barcode: iTunes, dann Deezer ----------
+async function itunesUpc(code) {
+  const d = await getJson(`https://itunes.apple.com/lookup?entity=album&country=DE&upc=${encodeURIComponent(code)}`);
+  return (Array.isArray(d.results) ? d.results : []).filter(r => r.collectionName).map(r => {
+    const c = cleanAlbumTitle(r.collectionName);
+    return { title: c.title, attrs: { artist: r.artistName || '', year: String(r.releaseDate || '').slice(0, 4) }, hint: c.hint, source: 'iTunes' };
+  });
+}
+
+async function deezerUpc(code) {
+  const d = await getJson(`https://api.deezer.com/album/upc:${encodeURIComponent(code)}`);
+  if (!d || d.error || !d.title) return [];
+  const c = cleanAlbumTitle(d.title);
+  return [{
+    title: c.title,
+    attrs: { artist: (d.artist && d.artist.name) || '', year: String(d.release_date || '').slice(0, 4), label: d.label || '' },
+    hint: c.hint, source: 'Deezer'
+  }];
+}
+
+/** Erst iTunes, dann Deezer, jeweils mit beiden Schreibweisen des Codes (12 und 13 Stellen). */
+function albumBarcode(code) {
+  return cached(`alb:${code}`, async () => {
+    let failed = false;
+    for (const source of [itunesUpc, deezerUpc]) {
+      for (const v of barcodeVariants(code)) {
+        try {
+          const list = await source(v);
+          if (list.length) return dedupe(list, 3);
+        } catch { failed = true; }
+      }
+    }
+    if (failed) throw new Error('Musikdatenbanken nicht erreichbar'); // nicht als „unbekannt“ merken
+    return [];
+  });
+}
+
 // ---------- UPCitemdb: Barcode → Produktname ----------
+const productUrl = code => `https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(code)}`;
+
+function mapProduct(body) {
+  const items = body && Array.isArray(body.items) ? body.items : [];
+  return items.slice(0, 2).map(it => {
+    const num = /#\s?(\d{1,4})\b/.exec(String(it.title || ''));
+    return {
+      title: cleanProductTitle(it.title, it.brand),
+      attrs: { publisher: str(it.brand, 120), number: num ? num[1] : '' },
+      hint: str(it.brand, 120),
+      brand: str(it.brand, 120),
+      category: str(it.category, 200),
+      source: 'UPCitemdb'
+    };
+  }).filter(s => s.title);
+}
+
+/** Rückfallebene, falls der Browser die Produktdatenbank nicht erreicht. */
 function productBarcode(code) {
   return cached(`upc:${code}`, async () => {
-    let d;
     try {
-      d = await getJson(`https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(code)}`);
+      return mapProduct(await getJson(productUrl(code)));
     } catch (e) {
       if (e.status === 404 || e.status === 400) return [];
       if (e.status === 429) throw Object.assign(new Error('Produktdatenbank: Limit für heute erreicht'), { limit: true });
       throw e;
     }
-    return (d.items || []).slice(0, 2).map(it => {
-      const num = /#\s?(\d{1,4})\b/.exec(it.title || '');
-      return {
-        title: cleanProductTitle(it.title, it.brand),
-        attrs: { publisher: it.brand || '', number: num ? num[1] : '' },
-        hint: it.brand || '',
-        brand: it.brand || '',
-        category: it.category || '',
-        source: 'UPCitemdb'
-      };
-    }).filter(s => s.title);
   });
 }
 
@@ -236,6 +282,8 @@ async function selfTest() {
   const out = {};
   for (const [name, fn] of [
     ['Alben (iTunes)', () => albumSearch('abbey roa')],
+    ['Album-Barcode (iTunes)', () => itunesUpc('888837168618')],
+    ['Album-Barcode (Deezer)', () => deezerUpc('888837168618')],
     [`Spiele (${process.env.BGG_TOKEN ? 'BoardGameGeek' : 'Wikidata'})`, () => gameSearch('Catan')]
   ]) {
     try { out[name] = first(await fn()); } catch (e) { out[name] = `Fehler: ${e.message}`; }
@@ -243,4 +291,7 @@ async function selfTest() {
   return out;
 }
 
-module.exports = { albumSearch, cleanAlbumTitle, musicBarcodeUrl, mapMusic, productBarcode, gameSearch, selfTest, mapRelease, words };
+module.exports = {
+  albumSearch, albumBarcode, itunesUpc, deezerUpc, cleanAlbumTitle, musicBarcodeUrl, mapMusic,
+  productUrl, mapProduct, productBarcode, gameSearch, selfTest, mapRelease, words
+};

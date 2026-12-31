@@ -1,0 +1,16 @@
+<!doctype html><meta charset="utf-8"><title>CORS-Test</title><body><pre id="out">läuft …</pre><script>
+(async () => {
+  const lines = [];
+  for (const [k, u] of Object.entries({
+    upcitemdb: 'https://api.upcitemdb.com/prod/trial/lookup?upc=4002051692698',
+    upcitemdb_unbekannt: 'https://api.upcitemdb.com/prod/trial/lookup?upc=4005556260256'
+  })) {
+    try {
+      const res = await fetch(u, { headers: { Accept: 'application/json' } });
+      const t = await res.text();
+      lines.push(k + ': HTTP ' + res.status + ' ' + t.slice(0, 160).replace(/\s+/g, ' '));
+    } catch (e) { lines.push(k + ': FEHLER ' + e.message); }
+  }
+  document.getElementById('out').textContent = lines.join('\n') + '\nFERTIG';
+})();
+</script>

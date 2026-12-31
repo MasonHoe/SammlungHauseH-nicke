@@ -43,12 +43,29 @@ test('Musik: Barcode liefert Künstler, Jahr, Label und das passende Format', ()
   assert.deepEqual(lookup.mapMusic('mb-barcode', null), []);
 });
 
+test('Album zum Barcode: iTunes zuerst, sonst Deezer, sonst leer', async () => {
+  const a = await lookup.albumBarcode('602547048479');
+  assert.deepEqual([a[0].title, a[0].source, a[0].attrs.artist], ['The Wall', 'iTunes', 'Pink Floyd']);
+  const d = await lookup.albumBarcode('5099902987613');
+  assert.equal(d[0].source, 'Deezer');
+  assert.deepEqual(lib.applyAttrs(platten.fields, d[0].attrs), { kuenstler: 'Pink Floyd', jahr: 1973, label: 'Pink Floyd Records' });
+  assert.equal(d[0].title, 'The Dark Side of the Moon');
+  assert.deepEqual(await lookup.albumBarcode('4002051692698'), []);
+});
+
 test('Produkt: Titel aufgeräumt, Kategorie geraten, Reihe erkannt', async () => {
-  const [p] = await lookup.productBarcode('4002051692698');
+  const [p] = lookup.mapProduct(fx.upc);
   assert.equal(p.title, 'Exit - Das Spiel - Die Grabkammer Des Pharao');
-  assert.equal(lib.guessCategory([platten, exit, brett, funko], p).slug, 'exit-spiele');
+  const cats = [platten, exit, brett, funko];
+  assert.equal(lib.guessCategory(cats, p).slug, 'exit-spiele');
   assert.deepEqual(lib.splitSeries(exit.fields, p.title), { title: 'Die Grabkammer Des Pharao', data: { reihe: 'EXIT – Das Spiel' } });
   assert.deepEqual(await lookup.productBarcode('4005556260256'), []);
+  assert.deepEqual(lookup.mapProduct(null), []);
+  assert.deepEqual(lookup.mapProduct({ items: 'x' }), []);
+  // Platte aus der Produktdatenbank: Kategorie Schallplatten, Künstler und Album getrennt
+  assert.equal(lib.guessCategory(cats, { title: 'Fleetwood Mac - Rumours (Vinyl)' }).slug, 'platten');
+  assert.deepEqual(lib.splitMainText(platten.fields, 'Fleetwood Mac - Rumours (180g Vinyl LP)'), { title: 'Rumours', data: { kuenstler: 'Fleetwood Mac' } });
+  assert.deepEqual(lib.splitMainText(exit.fields, 'Exit - Das Spiel'), { title: 'Exit - Das Spiel', data: {} });
 });
 
 test('Brettspiele (Wikidata): nur Spiele, mit Verlag, Spielerzahl, Dauer', async () => {

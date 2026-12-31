@@ -201,11 +201,24 @@ function guessCategory(cats, product) {
     const words = slugify(c.name, ' ').split(' ').filter(w => w.length >= 4 && !generic.has(w));
     if (words.some(w => text.includes(w))) return c;
   }
+  if (/vinyl|\blp\b|schallplatte/i.test(product.title)) {
+    const music = cats.find(c => c.lookup === 'music');
+    if (music) return music;
+  }
   if (/game|spiel|puzzle/i.test(`${product.category || ''} ${product.title}`)) {
     const games = cats.filter(c => c.lookup === 'boardgame');
     return games.find(c => /brett|board|gesellschaft/i.test(c.name)) || games[0] || null;
   }
   return null;
+}
+
+/** Händler-Titel „Künstler - Album (Vinyl)“ aufteilen, wenn die Kategorie ein Text-Hauptfeld hat. */
+function splitMainText(fields, title) {
+  const main = fields.find(f => f.main && f.type === 'text');
+  const m = main && String(title).match(/^(.+?)\s+[–—-]\s+(.+)$/);
+  if (!m) return { title, data: {} };
+  const rest = m[2].replace(/\s*[[(][^\])]*\b(vinyl|lp|schallplatte)\b[^\])]*[\])]\s*$/i, '').trim();
+  return { title: rest || m[2], data: { [main.key]: m[1].trim() } };
 }
 
 /**
@@ -228,5 +241,5 @@ function splitSeries(fields, title) {
 
 module.exports = {
   FIELD_TYPES, ICONS, str, slugify, cleanFields, cleanData, parseBulk, toCsv, display,
-  normalizeBarcode, validBarcode, barcodeVariants, applyAttrs, matchFormat, cleanProductTitle, guessCategory, splitSeries
+  normalizeBarcode, validBarcode, barcodeVariants, applyAttrs, matchFormat, cleanProductTitle, guessCategory, splitSeries, splitMainText
 };

@@ -2,7 +2,7 @@ const express = require('express');
 const db = require('./db');
 const {
   ICONS, str, slugify, cleanFields, cleanData, parseBulk, toCsv, display,
-  normalizeBarcode, barcodeVariants, applyAttrs, guessCategory, splitSeries
+  normalizeBarcode, applyAttrs, guessCategory, splitSeries, splitMainText
 } = require('./lib');
 const lookup = require('./lookup');
 
@@ -234,6 +234,14 @@ function toSuggestion(cat, s, barcode = '') {
   };
 }
 
+// Produkt aus der Produktdatenbank: Kategorie raten, „Künstler - Album“ bzw. Reihe aus dem Titel ziehen
+function productSuggestion(cats, preferred, s, code) {
+  const cat = preferred || guessCategory(cats, s) || cats[0];
+  const sug = toSuggestion(cat, s, code);
+  const split = splitMainText(cat.fields, sug.title);
+  return { ...sug, title: split.title, data: cleanData(cat.fields, { ...sug.data, ...split.data }) };
+}
+
 router.get('/lookup', wrap(async (req, res) => {
   const cats = await db.many(`SELECT ${CAT_COLS} FROM categories ORDER BY sort, id`);
   const preferred = cats.find(c => c.id === (parseInt(req.query.category, 10) || 0)) || null;
@@ -248,20 +256,29 @@ router.get('/lookup', wrap(async (req, res) => {
   if (req.query.barcode !== undefined) {
     const code = normalizeBarcode(req.query.barcode);
     if (!code) return bad(res, 'Barcode ungültig');
-    // 1. Schritt: Musikdatenbank (fragt der Browser selbst ab, siehe lookup.js)
     const musicCat = preferred && preferred.lookup === 'music' ? preferred : cats.find(c => c.lookup === 'music');
-    if (musicCat && (!preferred || preferred.lookup === 'music') && req.query.step !== 'product') {
+    const music = !!musicCat && (!preferred || preferred.lookup === 'music');
+    const step = String(req.query.step || 'first');
+    const done = extra => res.json({ barcode: code, suggestions, notes, tasks, ...extra });
+
+    // 1. Platten: MusicBrainz, vom Browser abgefragt (siehe lookup.js)
+    if (step === 'first' && music) {
       tasks.push({ kind: 'mb-barcode', category_id: musicCat.id, url: lookup.musicBarcodeUrl(code) });
-      return res.json({ barcode: code, suggestions, notes, tasks, next: 'product' });
+      return done({ next: 'fallback' });
     }
-    // 2. Schritt: Produktdatenbank – nur wenn die Musikdatenbank nichts kennt, das Tageskontingent ist klein
-    await settle('Produktdatenbank', lookup.productBarcode(code), list => {
-      for (const s of list) {
-        const cat = preferred || guessCategory(cats, s) || cats[0];
-        if (cat) suggestions.push(toSuggestion(cat, s, code));
+    // 2. Album zum Code bei iTunes/Deezer, sonst Produktdatenbank – ebenfalls zuerst über den Browser
+    if (step === 'first' || step === 'fallback') {
+      if (music) {
+        await settle('Musikdatenbank', lookup.albumBarcode(code), list => list.forEach(s => suggestions.push(toSuggestion(musicCat, s, code))));
+        if (suggestions.length) return done();
       }
-    });
-    return res.json({ barcode: code, suggestions, notes, tasks });
+      tasks.push({ kind: 'upc', category_id: preferred ? preferred.id : null, url: lookup.productUrl(code) });
+      return done({ next: 'product' });
+    }
+    // 3. Rückfallebene: Produktdatenbank vom Server aus
+    await settle('Produktdatenbank', lookup.productBarcode(code), list => list.forEach(s => suggestions.push(productSuggestion(cats, preferred, s, code))));
+    if (!suggestions.length) console.log(`Lookup Barcode ${code}: nichts gefunden${notes.length ? ` (${notes.join('; ')})` : ''}`);
+    return done();
   }
 
   const q = str(req.query.q, 120);
@@ -284,11 +301,18 @@ router.get('/lookup', wrap(async (req, res) => {
   res.json({ suggestions, notes, tasks });
 }));
 
-// Antwort von MusicBrainz (vom Browser geholt) auf die Felder der Kategorie abbilden
+// Antworten, die der Browser selbst geholt hat (MusicBrainz, UPCitemdb), auf die Felder der Kategorie abbilden
 router.post('/lookup/map', wrap(async (req, res) => {
-  const cat = await db.one(`SELECT ${CAT_COLS} FROM categories WHERE id = $1`, [parseInt(req.body.category_id, 10) || 0]);
-  if (!cat) return bad(res, 'Kategorie nicht gefunden', 404);
+  const cats = await db.many(`SELECT ${CAT_COLS} FROM categories ORDER BY sort, id`);
+  const cat = cats.find(c => c.id === (parseInt(req.body.category_id, 10) || 0)) || null;
   const code = normalizeBarcode(req.body.barcode);
+  if (req.body.kind === 'upc') {
+    if (!cats.length) return res.json({ suggestions: [] });
+    const list = lookup.mapProduct(req.body.body);
+    if (!list.length) console.log(`Lookup Barcode ${code}: nichts gefunden`);
+    return res.json({ suggestions: list.map(s => productSuggestion(cats, cat, s, code)) });
+  }
+  if (!cat) return bad(res, 'Kategorie nicht gefunden', 404);
   res.json({ suggestions: lookup.mapMusic(req.body.kind, req.body.body).map(s => toSuggestion(cat, s, code)) });
 }));
 
