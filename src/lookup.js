@@ -251,22 +251,22 @@ function gameSearch(q) {
 // DIAG (vorübergehend): welche Abfrageform verträgt die MusicBrainz-Suche?
 async function diag() {
   const variants = {
-    A_or_nowild: '(releasegroup:abbey OR artist:abbey) AND (releasegroup:road OR artist:road)',
-    B_or_wild: '(releasegroup:abbey OR artist:abbey) AND (releasegroup:road* OR artist:road*)',
-    C_plain: 'abbey road',
-    D_field_wild: 'releasegroup:abbey AND releasegroup:roa*',
-    E_plain_wild: 'abbey roa*',
-    F_artist_field: 'releasegroup:wall AND artist:pink AND artist:floyd',
-    G_mixed_plain: 'pink floyd wall'
+    R1_release_plain: ['release', 'abbey road'],
+    G1_group_plain: ['release-group', 'abbey road'],
+    R2_release_wild: ['release', 'release:abbey AND release:roa*'],
+    G2_group_field: ['release-group', 'releasegroup:abbey'],
+    R3_release_or_wild: ['release', '(release:pink OR artist:pink) AND (release:floyd OR artist:floyd) AND (release:wal* OR artist:wal*)'],
+    R4_release_artist: ['release', 'release:wal* AND artist:pink AND artist:floyd'],
+    G3_group_again: ['release-group', 'the wall']
   };
   const out = {};
-  for (const [k, q] of Object.entries(variants)) {
-    await sleep(1300);
+  for (const [k, [ent, q]] of Object.entries(variants)) {
+    await sleep(2500);
     try {
-      const res = await fetch(`https://musicbrainz.org/ws/2/release-group?fmt=json&limit=5&query=${encodeURIComponent(q)}`, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(12000) });
+      const res = await fetch(`https://musicbrainz.org/ws/2/${ent}?fmt=json&limit=5&query=${encodeURIComponent(q)}`, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(12000) });
       const body = await res.text();
       let info = body.slice(0, 160);
-      try { const d = JSON.parse(body); if (d['release-groups']) info = d['release-groups'].slice(0, 3).map(r => `${r.title} – ${credit(r['artist-credit'])}`).join(' | '); } catch { /* Rohtext */ }
+      try { const d = JSON.parse(body); const l = d['release-groups'] || d.releases; if (l) info = l.slice(0, 4).map(r => `${r.title} – ${credit(r['artist-credit'])} (${r.date || r['first-release-date'] || ''}; ${(r.media || []).map(m => m.format).join('+')}; ${(r['release-group'] || {})['primary-type'] || r['primary-type'] || ''})`).join(' | '); } catch { /* Rohtext */ }
       out[k] = `${res.status}: ${info}`;
     } catch (e) { out[k] = `Fehler ${e.message}`; }
   }
