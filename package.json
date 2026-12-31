@@ -1,0 +1,21 @@
+{
+  "name": "sammlung",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sammlung – PWA zum Katalogisieren von Platten, Spielen, Funko Pops und allem anderen",
+  "main": "src/server.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
+  }
+}

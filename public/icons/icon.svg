@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#1c1d23"/>
+  <!-- Regal: fünf Rücken auf einem Brett -->
+  <rect x="124" y="170" width="44" height="182" rx="10" fill="#ececef"/>
+  <rect x="180" y="134" width="44" height="218" rx="10" fill="#5fb08f"/>
+  <rect x="236" y="194" width="44" height="158" rx="10" fill="#a3a5ae"/>
+  <rect x="292" y="152" width="44" height="200" rx="10" fill="#ececef"/>
+  <rect x="352" y="160" width="44" height="194" rx="10" fill="#ef5a62" transform="rotate(12 374 354)"/>
+  <rect x="100" y="364" width="312" height="18" rx="9" fill="#666975"/>
+</svg>
