@@ -46,7 +46,15 @@ function mbQueue(fn) {
     const wait = mbLast + 1100 - Date.now();
     if (wait > 0) await sleep(wait);
     mbLast = Date.now();
-    try { return await fn(); } finally { mbWaiting--; }
+    try {
+      try { return await fn(); } catch (e) {
+        // 503 = MusicBrainz drosselt gerade: einmal kurz warten und wiederholen
+        if (e.status !== 503) throw e;
+        await sleep(1500);
+        mbLast = Date.now();
+        return await fn();
+      }
+    } finally { mbWaiting--; }
   };
   const p = mbChain.then(run, run);
   mbChain = p.catch(() => {});
