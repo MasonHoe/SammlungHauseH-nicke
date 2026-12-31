@@ -250,15 +250,15 @@ function gameSearch(q) {
 
 // DIAG (vorübergehend): welche Abfrageform verträgt die MusicBrainz-Suche?
 async function diag() {
-  const variants = {
-    R1_release_plain: ['release', 'abbey road'],
-    G1_group_plain: ['release-group', 'abbey road'],
-    R2_release_wild: ['release', 'release:abbey AND release:roa*'],
-    G2_group_field: ['release-group', 'releasegroup:abbey'],
-    R3_release_or_wild: ['release', '(release:pink OR artist:pink) AND (release:floyd OR artist:floyd) AND (release:wal* OR artist:wal*)'],
-    R4_release_artist: ['release', 'release:wal* AND artist:pink AND artist:floyd'],
-    G3_group_again: ['release-group', 'the wall']
+  const forms = {
+    P_plain: ['release', 'pink floyd wall'],
+    O_or: ['release', '(release:pink OR artist:pink) AND (release:floyd OR artist:floyd) AND (release:wal* OR artist:wal*)'],
+    F_fielded: ['release', 'release:wal* AND artist:pink AND artist:floyd'],
+    T_title: ['release', 'release:abbey AND release:roa*'],
+    G_group: ['release-group', 'releasegroup:abbey AND releasegroup:roa*']
   };
+  const variants = {};
+  for (let i = 1; i <= 3; i++) for (const [k, v] of Object.entries(forms)) variants[`${k}_${i}`] = v;
   const out = {};
   for (const [k, [ent, q]] of Object.entries(variants)) {
     await sleep(2500);
@@ -267,7 +267,7 @@ async function diag() {
       const body = await res.text();
       let info = body.slice(0, 160);
       try { const d = JSON.parse(body); const l = d['release-groups'] || d.releases; if (l) info = l.slice(0, 4).map(r => `${r.title} – ${credit(r['artist-credit'])} (${r.date || r['first-release-date'] || ''}; ${(r.media || []).map(m => m.format).join('+')}; ${(r['release-group'] || {})['primary-type'] || r['primary-type'] || ''})`).join(' | '); } catch { /* Rohtext */ }
-      out[k] = `${res.status}: ${info}`;
+      out[k] = `${res.status}${res.status === 200 ? ': ' + info.slice(0, 90) : ''}`;
     } catch (e) { out[k] = `Fehler ${e.message}`; }
   }
   return out;
