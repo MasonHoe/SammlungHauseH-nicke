@@ -1,4 +1,5 @@
 // Sammlung – PWA-Oberfläche (Vanilla JS, kein Build-Schritt)
+import { scan } from '/scan.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
@@ -24,7 +25,9 @@ const ICON = {
   camera: '<path d="M4 8.5h3l1.5-2.5h7L17 8.5h3v10H4z"/><circle cx="12" cy="13" r="3"/>',
   up: '<path d="M6 14l6-6 6 6"/>',
   down: '<path d="M6 10l6 6 6-6"/>',
-  trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>'
+  trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>',
+  scan: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 8.5v7M11 8.5v7M13.5 8.5v7M16 8.5v7"/>',
+  plus: '<path d="M12 6v12M6 12h12"/>'
 };
 const CAT_ICONS = ['disc', 'key', 'dice', 'figure', 'book', 'film', 'gamepad', 'cards', 'bricks', 'box'];
 const icon = name => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${(ICON[name] || ICON.box)}</svg>`;
@@ -84,9 +87,14 @@ async function refresh() {
 function toast(msg) {
   const t = $('#toast');
   t.textContent = msg;
+  // Als Popover liegt der Hinweis auch über einem offenen Dialog
+  if (t.showPopover) { try { t.hidePopover(); } catch { /* war zu */ } try { t.showPopover(); } catch { /* egal */ } }
   t.classList.add('on');
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => t.classList.remove('on'), 2600);
+  toast.timer = setTimeout(() => {
+    t.classList.remove('on');
+    if (t.hidePopover) { try { t.hidePopover(); } catch { /* war zu */ } }
+  }, 3200);
 }
 
 // ---------- Helfer ----------
@@ -102,7 +110,7 @@ function hay(it) {
   let h = hayCache.get(it);
   if (!h) {
     const c = catOf(it);
-    h = norm([it.title, it.note, c ? c.name : '', ...Object.values(it.data || {}).filter(v => v !== true)].join(' '));
+    h = norm([it.title, it.note, it.barcode, c ? c.name : '', ...Object.values(it.data || {}).filter(v => v !== true)].join(' '));
     hayCache.set(it, h);
   }
   return h;
@@ -158,12 +166,105 @@ const searchBox = (value, placeholder) => `<div class="search">
     ${icon('search')}
     <input type="search" id="q" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" autocapitalize="off" enterkeyhint="search" aria-label="Suchen">
     <button type="button" class="clear" id="q-clear" aria-label="Suche leeren" ${value ? '' : 'hidden'}>×</button>
+    <button type="button" class="scanbtn" id="q-scan" aria-label="Barcode scannen">${icon('scan')}</button>
   </div>`;
 
-function bindSearch(onChange) {
+function bindSearch(onChange, cat = null) {
   const q = $('#q'), clear = $('#q-clear');
   q.oninput = () => { clear.hidden = !q.value; onChange(q.value); };
   clear.onclick = () => { q.value = ''; clear.hidden = true; onChange(''); q.focus(); };
+  $('#q-scan').onclick = () => scanFlow(cat);
+}
+
+// ---------- Online-Vorschläge ----------
+const hasLookup = () => S.cats.some(c => c.lookup);
+const barcodeVariants = code => (code.length === 12 ? [code, '0' + code] : code.length === 13 && code[0] === '0' ? [code, code.slice(1)] : [code]);
+
+let lookupSeq = 0, lookupTimer = null;
+function onlineSuggest(q, { catId = null, artist = '' } = {}, cb) {
+  clearTimeout(lookupTimer);
+  const seq = ++lookupSeq;
+  const text = q.trim();
+  if (text.length < 3 || S.offline) return cb(null);
+  lookupTimer = setTimeout(async () => {
+    try {
+      const r = await api(`/lookup?q=${encodeURIComponent(text)}${catId ? `&category=${catId}` : ''}${artist ? `&artist=${encodeURIComponent(artist)}` : ''}`);
+      if (seq === lookupSeq) cb(r);
+    } catch { if (seq === lookupSeq) cb(null); }
+  }, 550);
+}
+
+// Gibt es den Vorschlag schon in der Sammlung? (gleicher Titel, bei Hauptfeld auch gleicher Künstler o. Ä.)
+function existing(s) {
+  const c = S.cats.find(x => x.id === s.category_id);
+  const m = c && mainField(c);
+  return S.items.find(i => i.category_id === s.category_id && norm(i.title) === norm(s.title) &&
+    (!m || !s.data[m.key] || !i.data[m.key] || norm(i.data[m.key]) === norm(s.data[m.key]))) || null;
+}
+
+function renderOnline(el, r, { showCat = true } = {}) {
+  if (!el) return;
+  const list = r ? r.suggestions : [];
+  if (!list.length) {
+    el.innerHTML = r && r.notes && r.notes.length ? `<p class="hint online-note">${esc(r.notes.join(' · '))}</p>` : '';
+    return;
+  }
+  el.innerHTML = `<h2>Vorschläge zum Eintragen</h2><div class="rows">${list.map((s, i) => {
+    const c = S.cats.find(x => x.id === s.category_id);
+    const have = existing(s);
+    return `<div class="row" role="button" tabindex="0" data-sugg="${i}">
+      <span class="thumb add">${icon(have ? (c ? c.icon : 'box') : 'plus')}</span>
+      <span class="grow"><span class="t">${esc(s.title)}</span><span class="meta">${esc([showCat && c ? c.name : '', s.sub].filter(Boolean).join(' · '))}</span></span>
+      <span class="badges">${have ? `<span class="badge ${have.status === 'wish' ? 'warn' : 'ok'}">${have.status === 'wish' ? 'Wunsch' : 'Schon da'}</span>` : ''}</span>
+    </div>`;
+  }).join('')}</div>
+  <p class="hint online-note">Aus ${esc([...new Set(list.map(s => s.source))].join(', '))}${r.notes && r.notes.length ? ` · ${esc(r.notes.join(' · '))}` : ''}</p>`;
+  el.onclick = e => {
+    const row = e.target.closest('[data-sugg]');
+    if (!row) return;
+    const s = list[+row.dataset.sugg], have = existing(s);
+    if (have) itemDialog({ item: have });
+    else itemDialog({ catId: s.category_id, title: s.title, data: s.data, barcode: s.barcode, note: `Vorschlag aus ${s.source} – bitte kurz prüfen.` });
+  };
+  el.onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-sugg]')) { e.preventDefault(); e.target.click(); } };
+}
+
+// Scannen aus der Suche: erst in der Sammlung nachsehen, sonst online nachschlagen und Eintrag vorbereiten
+async function scanFlow(cat = null) {
+  const code = await scan();
+  if (!code) return;
+  const variants = barcodeVariants(code);
+  const have = S.items.filter(i => i.barcode && variants.includes(i.barcode));
+  if (have.length) {
+    homeQuery = have[0].barcode;
+    if (route().name === 'home') render(); else location.hash = '#/';
+    return toast(have[0].status === 'wish' ? `Steht auf der Wunschliste: ${have[0].title}` : `Haben wir schon: ${have[0].title}`);
+  }
+  if (S.offline) return toast('Zu diesem Code ist nichts eingetragen (offline, daher ohne Online-Suche)');
+  toast('Nicht unter diesem Code eingetragen – suche online …');
+  let r = null;
+  try { r = await api(`/lookup?barcode=${code}${cat ? `&category=${cat.id}` : ''}`); } catch { /* ohne Vorschlag weiter */ }
+  const list = r ? r.suggestions : [];
+  const known = list.map(existing).find(Boolean);
+  if (known) {
+    // Schon eingetragen, nur ohne Barcode: Eintrag öffnen und den Code zum Merken vorschlagen
+    return itemDialog({
+      item: { ...known, barcode: code },
+      note: `${known.status === 'wish' ? 'Steht schon auf der Wunschliste' : 'Haben wir schon'} – bisher ohne Barcode. „Speichern“ merkt sich den Code fürs nächste Scannen.`
+    });
+  }
+  if (list.length) {
+    const s = list[0];
+    itemDialog({
+      catId: s.category_id, title: s.title, data: s.data, barcode: code, suggestions: list.length > 1 ? list : [],
+      note: `Zu diesem Code war noch nichts eingetragen. Vorschlag aus ${s.source} – bitte kurz prüfen.`
+    });
+  } else {
+    itemDialog({
+      catId: cat ? cat.id : null, barcode: code,
+      note: r && r.notes && r.notes.length ? `${r.notes[0]}. Bitte den Titel selbst eintragen.` : 'Zu diesem Code war online nichts zu finden. Bitte den Titel selbst eintragen.'
+    });
+  }
 }
 
 // ---------- Router ----------
@@ -243,17 +344,25 @@ function renderHome() {
     ${searchBox(homeQuery, 'Haben wir das schon?')}
     <div id="home-body"></div>`;
   const body = $('#home-body');
-  bindRows(body);
+  body.onclick = e => {
+    if (e.target.closest('#online')) return; // Vorschläge haben ihren eigenen Klick
+    const row = e.target.closest('[data-item]');
+    if (row) itemDialog({ item: S.items.find(i => i.id === +row.dataset.item) });
+  };
+  body.onkeydown = e => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-item]')) { e.preventDefault(); e.target.click(); }
+  };
   const draw = () => {
     const toks = tokens(homeQuery);
     if (toks.length) {
       const hits = S.items.filter(i => matches(i, toks)).sort((a, b) => (a.status === b.status ? byTitle(a, b) : a.status === 'owned' ? -1 : 1));
-      body.innerHTML = hits.length
-        ? `<div class="count">${plural(hits.length, 'Treffer', 'Treffer')}</div><div class="rows">${hits.slice(0, 200).map(i => rowHtml(i, { showCat: true })).join('')}</div>`
+      body.innerHTML = (hits.length
+        ? `<div class="count">${plural(hits.length, 'Treffer', 'Treffer')} in der Sammlung</div><div class="rows" id="local">${hits.slice(0, 200).map(i => rowHtml(i, { showCat: true })).join('')}</div>`
         : `<div class="empty"><p>Nichts gefunden für „${esc(homeQuery)}“ – habt ihr also noch nicht.</p>
-            <button class="btn" id="add-q">Jetzt eintragen</button></div>`;
+            <button class="btn" id="add-q">Jetzt eintragen</button></div>`) + '<div id="online"></div>';
       const add = $('#add-q');
       if (add) add.onclick = () => itemDialog({ title: homeQuery.trim() });
+      if (hasLookup()) onlineSuggest(homeQuery, {}, r => renderOnline($('#online'), r));
       return;
     }
     if (!S.cats.length) {
@@ -292,6 +401,7 @@ function renderCategory(cat) {
     <div class="tabs" id="tabs"></div>
     <div class="filters" id="filters"></div>
     <div id="list"></div>
+    <div id="online"></div>
     <div class="below"><button class="btn small ghost" id="bulk">Mehrere auf einmal eintragen</button></div>`;
 
   const list = $('#list');
@@ -369,7 +479,11 @@ function renderCategory(cat) {
     list.innerHTML = `<div class="count">${plural(shown.length, 'Eintrag', 'Einträge')}${qty !== shown.length ? ` · ${qty} Stück` : ''}</div><div class="rows">${html}</div>`;
   };
 
-  bindSearch(v => { st.q = v; draw(); });
+  const online = () => {
+    if (cat.lookup) onlineSuggest(st.q, { catId: cat.id }, r => renderOnline($('#online'), r, { showCat: false }));
+  };
+  bindSearch(v => { st.q = v; draw(); $('#online').innerHTML = ''; online(); }, cat);
+  if (st.q) online();
   $('#bulk').onclick = () => bulkDialog(cat, st.tab === 'wish' ? 'wish' : 'owned');
   drawFilters();
   draw();
@@ -455,28 +569,36 @@ function fieldInput(cat, f, val) {
     <datalist id="dl_${esc(f.key)}">${known.map(k => `<option value="${esc(k)}">`).join('')}</datalist></label>`;
 }
 
-function itemDialog({ item = null, catId = null, status = 'owned', title = '' } = {}) {
+function itemDialog({ item = null, catId = null, status = 'owned', title = '', data = {}, barcode = '', suggestions = [], note = '' } = {}) {
   let cat = item ? catOf(item) : S.cats.find(c => c.id === catId) || S.cats[0];
   if (!cat) return toast('Lege zuerst eine Kategorie an');
   let photo = null; // { image, thumb } = neu, 'remove' = löschen
   let saving = false;
+  let sugg = suggestions; // Online-Vorschläge unter dem Titel
+  let info = note;        // Hinweiszeile oben im Dialog
 
   const draw = (vals) => {
     const hasPhoto = photo && photo !== 'remove' ? photo.thumb : item && item.photo_v && photo !== 'remove' ? `/img/${item.id}/${item.photo_v}/thumb.jpg` : '';
     form.innerHTML = `
       <div class="dlg-h"><h3>${item ? 'Eintrag bearbeiten' : 'Neuer Eintrag'}</h3>
         <button type="button" class="btn icon ghost" data-close aria-label="Schließen">×</button></div>
+      ${info ? `<div class="dlg-note">${esc(info)}</div>` : ''}
       <label class="field">Kategorie<select name="category_id">
         ${S.cats.map(c => `<option value="${c.id}" ${c.id === cat.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
       <label class="field">${esc(cat.title_label)}<input name="title" value="${esc(vals.title)}" required maxlength="300" autocomplete="off" enterkeyhint="done"></label>
       <div class="similar" id="similar" hidden></div>
+      <div class="sugg-box" id="sugg"></div>
       <div class="grid2">${cat.fields.map(f => fieldInput(cat, f, vals.data[f.key])).join('')}</div>
       <div class="seg" role="radiogroup" aria-label="Status">
         <label><input type="radio" name="status" value="owned" ${vals.status !== 'wish' ? 'checked' : ''}>Haben wir</label>
         <label><input type="radio" name="status" value="wish" ${vals.status === 'wish' ? 'checked' : ''}>Wunschliste</label>
       </div>
-      <div class="grid2">
+      <div class="grid2 qtyrow">
         <label class="field">Anzahl<input name="qty" type="number" inputmode="numeric" min="1" max="999" value="${esc(vals.qty)}"></label>
+        <div class="field">Barcode<div class="withbtn">
+          <input name="barcode" inputmode="numeric" autocomplete="off" maxlength="14" value="${esc(vals.barcode || '')}" aria-label="Barcode">
+          <button type="button" class="btn icon" id="scanbtn" aria-label="Barcode scannen">${icon('scan')}</button>
+        </div></div>
         <div class="field wide">Foto<div class="photo">
           <span class="pv" id="pv">${hasPhoto ? `<img alt="" src="${hasPhoto}">` : icon('camera')}</span>
           <label class="btn small">${hasPhoto ? 'Ändern' : 'Aufnehmen'}<input type="file" id="file" accept="image/*"></label>
@@ -497,14 +619,50 @@ function itemDialog({ item = null, catId = null, status = 'owned', title = '' } 
     };
     const similar = () => {
       const t = norm(form.elements.title.value).trim();
+      const bc = form.elements.barcode.value.replace(/\D/g, '');
       const box = $('#similar');
-      const hits = t.length < 3 ? [] : S.items.filter(i => i.category_id === cat.id && (!item || i.id !== item.id) && norm(i.title).includes(t)).slice(0, 3);
+      const codes = bc.length >= 8 ? barcodeVariants(bc) : [];
+      const hits = S.items.filter(i => (!item || i.id !== item.id) &&
+        ((i.barcode && codes.includes(i.barcode)) || (t.length >= 3 && i.category_id === cat.id && norm(i.title).includes(t)))).slice(0, 3);
       box.hidden = !hits.length;
       const m = mainField(cat);
       box.innerHTML = hits.length ? `<b>Schon eingetragen:</b> ${hits.map(i => esc(i.title + (m && i.data[m.key] ? ` (${i.data[m.key]})` : '') + (i.status === 'wish' ? ' – Wunschliste' : ''))).join(', ')}` : '';
     };
-    form.elements.title.oninput = similar;
+    const drawSugg = () => {
+      const box = $('#sugg');
+      if (!box) return;
+      box.innerHTML = sugg.length ? `<div class="eyebrow">Vorschläge</div>${sugg.map((x, i) =>
+        `<button type="button" class="sugg" data-pick="${i}"><b>${esc(x.title)}</b>${x.sub ? `<span>${esc(x.sub)}</span>` : ''}</button>`).join('')}
+        <div class="hint">Aus ${esc([...new Set(sugg.map(x => x.source))].join(', '))} – antippen übernimmt die Angaben.</div>` : '';
+    };
+    const pick = x => {
+      const v = collect();
+      const target = S.cats.find(c => c.id === x.category_id);
+      if (target) cat = target;
+      sugg = [];
+      draw({ ...v, category_id: cat.id, title: x.title, data: { ...v.data, ...x.data }, barcode: x.barcode || v.barcode });
+    };
+    $('#sugg').onclick = e => { const b = e.target.closest('[data-pick]'); if (b) pick(sugg[+b.dataset.pick]); };
+    const mainText = () => { const m = cat.fields.find(f => f.main && f.type === 'text'); const el = m && form.elements[`f_${m.key}`]; return el ? el.value.trim() : ''; };
+    form.elements.title.oninput = () => {
+      similar();
+      if (cat.lookup) onlineSuggest(form.elements.title.value, { catId: cat.id, artist: mainText() }, r => { if (dlg.open && $('#sugg')) { sugg = r ? r.suggestions : []; drawSugg(); } });
+    };
+    form.elements.barcode.oninput = similar;
+    $('#scanbtn').onclick = async () => {
+      const code = await scan();
+      if (!code) return;
+      form.elements.barcode.value = code;
+      similar();
+      if (S.offline) return;
+      try {
+        const r = await api(`/lookup?barcode=${code}&category=${cat.id}`);
+        if (!dlg.open || !r.suggestions.length) { if (dlg.open && !form.elements.title.value.trim()) toast('Zu diesem Code war online nichts zu finden'); return; }
+        if (!form.elements.title.value.trim()) pick(r.suggestions[0]); else { sugg = r.suggestions; drawSugg(); }
+      } catch { /* ohne Vorschlag weiter */ }
+    };
     similar();
+    drawSugg();
     $('#file').onchange = async e => {
       const file = e.target.files[0];
       if (!file) return;
@@ -533,7 +691,8 @@ function itemDialog({ item = null, catId = null, status = 'owned', title = '' } 
     }
     return {
       category_id: cat.id, title: form.elements.title.value, data,
-      status: form.elements.status.value, qty: form.elements.qty.value, note: form.elements.note.value
+      status: form.elements.status.value, qty: form.elements.qty.value, note: form.elements.note.value,
+      barcode: form.elements.barcode.value.replace(/\D/g, '')
     };
   };
 
@@ -554,8 +713,8 @@ function itemDialog({ item = null, catId = null, status = 'owned', title = '' } 
         // Für die nächste Platte desselben Künstlers: Hauptfeld und Auswahlfelder bleiben stehen
         const keep = {};
         for (const f of cat.fields) if (f.main || f.type === 'select') keep[f.key] = body.data[f.key];
-        photo = null;
-        draw({ title: '', data: keep, status: body.status, qty: 1, note: '' });
+        photo = null; sugg = []; info = `„${row.title}“ ist eingetragen. Weiter mit dem nächsten:`;
+        draw({ title: '', data: keep, status: body.status, qty: 1, note: '', barcode: '' });
         dlg.scrollTop = 0;
         form.elements.title.focus();
         render();
@@ -568,8 +727,8 @@ function itemDialog({ item = null, catId = null, status = 'owned', title = '' } 
   };
 
   draw(item
-    ? { title: item.title, data: item.data, status: item.status, qty: item.qty, note: item.note }
-    : { title, data: {}, status, qty: 1, note: '' });
+    ? { title: item.title, data: item.data, status: item.status, qty: item.qty, note: item.note, barcode: item.barcode }
+    : { title, data, status, qty: 1, note: '', barcode });
   openDialog();
   if (!item && !title) form.elements.title.focus();
 }
@@ -675,13 +834,14 @@ const TYPE_LABEL = { text: 'Text', number: 'Zahl', select: 'Auswahl', check: 'Ja
 
 function categoryDialog(cat) {
   let fields = cat ? cat.fields.map(f => ({ ...f })) : [];
-  const base = { name: cat ? cat.name : '', icon: cat ? cat.icon : 'box', title_label: cat ? cat.title_label : 'Titel' };
+  const base = { name: cat ? cat.name : '', icon: cat ? cat.icon : 'box', title_label: cat ? cat.title_label : 'Titel', lookup: cat ? cat.lookup || '' : '' };
   const count = cat ? S.items.filter(i => i.category_id === cat.id).length : 0;
 
   const read = () => {
     base.name = form.elements.name.value;
     base.title_label = form.elements.title_label.value;
     base.icon = form.elements.icon.value;
+    base.lookup = form.elements.lookup.value;
     const mainIdx = form.elements.main ? form.elements.main.value : '';
     fields = $$('.frow', form).map((row, i) => {
       const type = $('[data-k=type]', row).value;
@@ -699,6 +859,10 @@ function categoryDialog(cat) {
       <label class="field">Name<input name="name" value="${esc(base.name)}" required maxlength="60" placeholder="z. B. Bücher"></label>
       <div class="field">Symbol<div class="iconpick">${CAT_ICONS.map(n => `<label title="${n}"><input type="radio" name="icon" value="${n}" ${n === base.icon ? 'checked' : ''}>${icon(n)}</label>`).join('')}</div></div>
       <label class="field">So heißt der Titel<input name="title_label" value="${esc(base.title_label)}" maxlength="40" placeholder="Titel"></label>
+      <label class="field">Online-Vorschläge beim Suchen und Eintragen<select name="lookup">
+        <option value="" ${base.lookup === '' ? 'selected' : ''}>Keine (Barcode wird trotzdem nachgeschlagen)</option>
+        <option value="music" ${base.lookup === 'music' ? 'selected' : ''}>Musik-Alben (MusicBrainz)</option>
+        <option value="boardgame" ${base.lookup === 'boardgame' ? 'selected' : ''}>Brett- und Kartenspiele</option></select></label>
       <div><div class="eyebrow">Felder</div>
         <p class="hint" style="margin:4px 0 0">Was ihr zu jedem Eintrag festhalten wollt. Ein Feld kann als Untertitel dienen – danach wird gruppiert (z. B. Künstler).</p>
         <div id="frows">${fields.map((f, i) => `

@@ -15,6 +15,7 @@ Hauptzweck: unterwegs nachsehen, ob etwas schon da ist.
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
 | `APP_PASSWORD` | optional. Ohne diese Variable wird das Passwort beim ersten Öffnen in der App festgelegt (scrypt-Hash in `settings`) und ist im Setup änderbar |
 | `SESSION_SECRET` | optional, sonst einmalig erzeugt und in `settings` gespeichert |
+| `BGG_TOKEN` | optional, schaltet BoardGameGeek statt Wikidata für Spiele-Vorschläge ein |
 
 ## Kernkonzepte
 - **Kategorie** (`categories`): Name, Symbol, Bezeichnung des Titels und frei definierbare Felder
@@ -35,8 +36,19 @@ DATABASE_URL=postgres://… npm run dev
 npm test
 ```
 
+## Scannen & Online-Vorschläge (v0.2)
+- **Scanner** (`public/scan.js`): `BarcodeDetector` des Browsers, sonst die mitgelieferte zxing-Variante aus `public/vendor/` (iPhone/Safari). EAN-13, EAN-8, UPC-A/E, mit Prüfziffer. Ohne Kamera lässt sich die Nummer eintippen.
+- **Ablauf beim Scannen aus der Suche:** erst in der Sammlung nach dem Code suchen → „Haben wir schon“. Sonst `/api/lookup?barcode=…`; passt der Vorschlag zu einem Eintrag ohne Code, wird der Eintrag geöffnet und der Code zum Speichern vorgeschlagen, ansonsten ein neuer Eintrag vorbereitet.
+- **Vorschläge** (`src/lookup.js`, Route `/api/lookup`): je Kategorie einstellbar (`categories.lookup`: `''`, `music`, `boardgame`).
+  - Musik: MusicBrainz (ohne Schlüssel, höchstens 1 Anfrage/Sekunde, eigene Warteschlange)
+  - Brett- und Kartenspiele: Wikidata (ohne Schlüssel) – oder BoardGameGeek, sobald die Variable `BGG_TOKEN` gesetzt ist (Token über boardgamegeek.com/applications)
+  - Barcode allgemein: UPCitemdb, kostenloser Zugang ohne Schlüssel (100 Abfragen pro Tag und IP)
+- Die Zuordnung auf die frei benannten Felder läuft über den Feldnamen (`lib.applyAttrs`: Künstler, Jahr, Label, Format, Verlag, Spieler, Dauer, Nummer).
+- Beim Start schreibt der Server einen kurzen Test der Quellen ins Log („Online-Quellen: …“); abschaltbar mit `LOOKUP_SELFTEST=0`.
+- Tests ohne Netz: `test/fixtures.js`; lokal mit Fixtures starten: `node -r ./test/mock-fetch.js src/server.js`
+
 ## Ideen für später
-- Barcode scannen (EAN) zum Nachsehen und Eintragen
-- Automatisch ausfüllen: Discogs (Platten), BoardGameGeek (Brettspiele)
+- Cover automatisch übernehmen (Cover Art Archive)
+- Vorschläge für Funko Pops (bisher nur über den Barcode)
 - Verliehen an … / Standort
 - Automatisches Backup in einen Railway-Bucket (wie beim MMO Companion)

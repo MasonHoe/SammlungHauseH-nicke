@@ -5,13 +5,53 @@
     "icon": "disc",
     "title_label": "Album",
     "fields": [
-      { "key": "kuenstler", "label": "Künstler", "type": "text", "main": true },
-      { "key": "jahr", "label": "Jahr", "type": "number" },
-      { "key": "format", "label": "Format", "type": "select", "options": ["LP", "Doppel-LP", "EP", "Single 7\"", "Maxi 12\"", "Box-Set"] },
-      { "key": "pressung", "label": "Pressung / Farbe", "type": "text" },
-      { "key": "label", "label": "Label", "type": "text" },
-      { "key": "zustand", "label": "Zustand", "type": "select", "options": ["Neu / OVP", "Sehr gut", "Gut", "Gebraucht"] }
-    ]
+      {
+        "key": "kuenstler",
+        "label": "Künstler",
+        "type": "text",
+        "main": true
+      },
+      {
+        "key": "jahr",
+        "label": "Jahr",
+        "type": "number"
+      },
+      {
+        "key": "format",
+        "label": "Format",
+        "type": "select",
+        "options": [
+          "LP",
+          "Doppel-LP",
+          "EP",
+          "Single 7\"",
+          "Maxi 12\"",
+          "Box-Set"
+        ]
+      },
+      {
+        "key": "pressung",
+        "label": "Pressung / Farbe",
+        "type": "text"
+      },
+      {
+        "key": "label",
+        "label": "Label",
+        "type": "text"
+      },
+      {
+        "key": "zustand",
+        "label": "Zustand",
+        "type": "select",
+        "options": [
+          "Neu / OVP",
+          "Sehr gut",
+          "Gut",
+          "Gebraucht"
+        ]
+      }
+    ],
+    "lookup": "music"
   },
   {
     "slug": "exit-spiele",
@@ -19,11 +59,42 @@
     "icon": "key",
     "title_label": "Titel",
     "fields": [
-      { "key": "reihe", "label": "Reihe", "type": "select", "main": true, "options": ["EXIT – Das Spiel", "Unlock!", "Escape Room – Das Spiel", "Deckscape", "Adventure Games", "Sonstige"] },
-      { "key": "level", "label": "Level", "type": "select", "options": ["Einsteiger", "Fortgeschrittene", "Profis"] },
-      { "key": "gespielt", "label": "Gespielt", "type": "check" },
-      { "key": "spieler", "label": "Spieler", "type": "text" }
-    ]
+      {
+        "key": "reihe",
+        "label": "Reihe",
+        "type": "select",
+        "main": true,
+        "options": [
+          "EXIT – Das Spiel",
+          "Unlock!",
+          "Escape Room – Das Spiel",
+          "Deckscape",
+          "Adventure Games",
+          "Sonstige"
+        ]
+      },
+      {
+        "key": "level",
+        "label": "Level",
+        "type": "select",
+        "options": [
+          "Einsteiger",
+          "Fortgeschrittene",
+          "Profis"
+        ]
+      },
+      {
+        "key": "gespielt",
+        "label": "Gespielt",
+        "type": "check"
+      },
+      {
+        "key": "spieler",
+        "label": "Spieler",
+        "type": "text"
+      }
+    ],
+    "lookup": "boardgame"
   },
   {
     "slug": "brettspiele",
@@ -31,12 +102,37 @@
     "icon": "dice",
     "title_label": "Spiel",
     "fields": [
-      { "key": "verlag", "label": "Verlag", "type": "text" },
-      { "key": "art", "label": "Art", "type": "select", "options": ["Grundspiel", "Erweiterung"] },
-      { "key": "gehoert_zu", "label": "Gehört zu", "type": "text" },
-      { "key": "spieler", "label": "Spieler", "type": "text" },
-      { "key": "dauer", "label": "Dauer (Min.)", "type": "number" }
-    ]
+      {
+        "key": "verlag",
+        "label": "Verlag",
+        "type": "text"
+      },
+      {
+        "key": "art",
+        "label": "Art",
+        "type": "select",
+        "options": [
+          "Grundspiel",
+          "Erweiterung"
+        ]
+      },
+      {
+        "key": "gehoert_zu",
+        "label": "Gehört zu",
+        "type": "text"
+      },
+      {
+        "key": "spieler",
+        "label": "Spieler",
+        "type": "text"
+      },
+      {
+        "key": "dauer",
+        "label": "Dauer (Min.)",
+        "type": "number"
+      }
+    ],
+    "lookup": "boardgame"
   },
   {
     "slug": "funko-pops",
@@ -44,10 +140,33 @@
     "icon": "figure",
     "title_label": "Figur",
     "fields": [
-      { "key": "reihe", "label": "Reihe / Franchise", "type": "text", "main": true },
-      { "key": "nummer", "label": "Nummer", "type": "text" },
-      { "key": "besonderheit", "label": "Besonderheit", "type": "text" },
-      { "key": "verpackung", "label": "Verpackung", "type": "select", "options": ["OVP", "Ausgepackt", "Ohne Box"] }
-    ]
+      {
+        "key": "reihe",
+        "label": "Reihe / Franchise",
+        "type": "text",
+        "main": true
+      },
+      {
+        "key": "nummer",
+        "label": "Nummer",
+        "type": "text"
+      },
+      {
+        "key": "besonderheit",
+        "label": "Besonderheit",
+        "type": "text"
+      },
+      {
+        "key": "verpackung",
+        "label": "Verpackung",
+        "type": "select",
+        "options": [
+          "OVP",
+          "Ausgepackt",
+          "Ohne Box"
+        ]
+      }
+    ],
+    "lookup": ""
   }
 ]

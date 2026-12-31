@@ -1,6 +1,6 @@
 {
   "name": "sammlung",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Sammlung – PWA zum Katalogisieren von Platten, Spielen, Funko Pops und allem anderen",
   "main": "src/server.js",

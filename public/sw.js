@@ -1,7 +1,7 @@
 // Service Worker: App-Shell und Fotos offline aus dem Cache, API immer übers Netz.
-const VERSION = 'sammlung-v1';
+const VERSION = 'sammlung-v2';
 const IMAGES = 'sammlung-img';
-const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.webmanifest', '/icons/icon-192.png'];
+const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/scan.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

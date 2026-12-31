@@ -128,6 +128,13 @@ async function start() {
   });
 
   app.listen(PORT, () => console.log(`Sammlung läuft auf Port ${PORT}`));
+
+  // Online-Quellen für Vorschläge einmal ansprechen (nur Log, blockiert nichts)
+  if (process.env.LOOKUP_SELFTEST !== '0') {
+    setTimeout(() => require('./lookup').selfTest()
+      .then(r => console.log('Online-Quellen:', JSON.stringify(r)))
+      .catch(e => console.error('Online-Quellen:', e.message)), 5000);
+  }
 }
 
 start().catch(e => { console.error('Start fehlgeschlagen:', e); process.exit(1); });

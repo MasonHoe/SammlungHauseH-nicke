@@ -39,3 +39,10 @@ CREATE TABLE IF NOT EXISTS photos (
   image   bytea NOT NULL,
   mime    text NOT NULL DEFAULT 'image/jpeg'
 );
+
+-- v0.2: Barcode je Eintrag, Online-Vorschläge je Kategorie ('' = keine, music, boardgame)
+ALTER TABLE items ADD COLUMN IF NOT EXISTS barcode text NOT NULL DEFAULT '';
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS lookup text;
+UPDATE categories SET lookup = CASE slug
+    WHEN 'platten' THEN 'music' WHEN 'brettspiele' THEN 'boardgame' WHEN 'exit-spiele' THEN 'boardgame' ELSE '' END
+  WHERE lookup IS NULL;

@@ -1,6 +1,10 @@
 const express = require('express');
 const db = require('./db');
-const { ICONS, str, slugify, cleanFields, cleanData, parseBulk, toCsv, display } = require('./lib');
+const {
+  ICONS, str, slugify, cleanFields, cleanData, parseBulk, toCsv, display,
+  normalizeBarcode, barcodeVariants, applyAttrs, guessCategory, splitSeries
+} = require('./lib');
+const lookup = require('./lookup');
 
 const router = express.Router();
 const wrap = fn => (req, res, next) => fn(req, res, next).catch(next);
@@ -9,12 +13,14 @@ const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
 // IDs in der URL müssen Zahlen sein
 router.param('id', (req, res, next, id) => (/^\d{1,9}$/.test(id) ? next() : bad(res, 'Nicht gefunden', 404)));
 
-const ITEM_COLS = 'id, category_id, title, data, status, qty, note, photo_v, created_at, updated_at';
+const ITEM_COLS = 'id, category_id, title, data, status, qty, note, barcode, photo_v, created_at, updated_at';
+const CAT_COLS = 'id, slug, name, icon, title_label, fields, lookup, sort';
+const LOOKUPS = ['', 'music', 'boardgame'];
 
 // ---------- Alles auf einmal: die App sucht und filtert lokal (auch offline) ----------
 router.get('/data', wrap(async (req, res) => {
   const [categories, items] = await Promise.all([
-    db.many('SELECT id, slug, name, icon, title_label, fields, sort FROM categories ORDER BY sort, id'),
+    db.many(`SELECT ${CAT_COLS} FROM categories ORDER BY sort, id`),
     db.many(`SELECT ${ITEM_COLS} FROM items ORDER BY id`)
   ]);
   res.json({ categories, items, at: new Date() });
@@ -28,7 +34,8 @@ function categoryInput(body) {
     name,
     icon: ICONS.includes(body.icon) ? body.icon : 'box',
     title_label: str(body.title_label, 40) || 'Titel',
-    fields: cleanFields(body.fields)
+    fields: cleanFields(body.fields),
+    lookup: LOOKUPS.includes(body.lookup) ? body.lookup : ''
   };
 }
 
@@ -45,10 +52,10 @@ router.post('/categories', wrap(async (req, res) => {
   if (c.error) return bad(res, c.error);
   const slug = await uniqueSlug(c.name);
   const row = await db.one(
-    `INSERT INTO categories (slug, name, icon, title_label, fields, sort)
-     VALUES ($1, $2, $3, $4, $5, (SELECT coalesce(max(sort), 0) + 1 FROM categories))
-     RETURNING id, slug, name, icon, title_label, fields, sort`,
-    [slug, c.name, c.icon, c.title_label, JSON.stringify(c.fields)]
+    `INSERT INTO categories (slug, name, icon, title_label, fields, lookup, sort)
+     VALUES ($1, $2, $3, $4, $5, $6, (SELECT coalesce(max(sort), 0) + 1 FROM categories))
+     RETURNING ${CAT_COLS}`,
+    [slug, c.name, c.icon, c.title_label, JSON.stringify(c.fields), c.lookup]
   );
   res.json(row);
 }));
@@ -57,9 +64,9 @@ router.put('/categories/:id', wrap(async (req, res) => {
   const c = categoryInput(req.body || {});
   if (c.error) return bad(res, c.error);
   const row = await db.one(
-    `UPDATE categories SET name = $2, icon = $3, title_label = $4, fields = $5 WHERE id = $1
-     RETURNING id, slug, name, icon, title_label, fields, sort`,
-    [req.params.id, c.name, c.icon, c.title_label, JSON.stringify(c.fields)]
+    `UPDATE categories SET name = $2, icon = $3, title_label = $4, fields = $5, lookup = $6 WHERE id = $1
+     RETURNING ${CAT_COLS}`,
+    [req.params.id, c.name, c.icon, c.title_label, JSON.stringify(c.fields), c.lookup]
   );
   if (!row) return bad(res, 'Kategorie nicht gefunden', 404);
   res.json(row);
@@ -87,7 +94,8 @@ function itemInput(body, fields) {
     data: cleanData(fields, body.data),
     status: body.status === 'wish' ? 'wish' : 'owned',
     qty,
-    note: String(body.note ?? '').trim().slice(0, 2000)
+    note: String(body.note ?? '').trim().slice(0, 2000),
+    barcode: normalizeBarcode(body.barcode)
   };
 }
 
@@ -99,8 +107,8 @@ router.post('/items', wrap(async (req, res) => {
   const it = itemInput(req.body, cat.fields);
   if (it.error) return bad(res, it.error);
   const row = await db.one(
-    `INSERT INTO items (category_id, title, data, status, qty, note) VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${ITEM_COLS}`,
-    [cat.id, it.title, JSON.stringify(it.data), it.status, it.qty, it.note]
+    `INSERT INTO items (category_id, title, data, status, qty, note, barcode) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${ITEM_COLS}`,
+    [cat.id, it.title, JSON.stringify(it.data), it.status, it.qty, it.note, it.barcode]
   );
   res.json(row);
 }));
@@ -141,9 +149,9 @@ router.put('/items/:id', wrap(async (req, res) => {
   const it = itemInput(req.body, cat.fields);
   if (it.error) return bad(res, it.error);
   const row = await db.one(
-    `UPDATE items SET category_id = $2, title = $3, data = $4, status = $5, qty = $6, note = $7, updated_at = now()
+    `UPDATE items SET category_id = $2, title = $3, data = $4, status = $5, qty = $6, note = $7, barcode = $8, updated_at = now()
      WHERE id = $1 RETURNING ${ITEM_COLS}`,
-    [cur.id, cat.id, it.title, JSON.stringify(it.data), it.status, it.qty, it.note]
+    [cur.id, cat.id, it.title, JSON.stringify(it.data), it.status, it.qty, it.note, it.barcode]
   );
   res.json(row);
 }));
@@ -209,12 +217,81 @@ async function sendPhoto(req, res) {
   res.type(col === 'thumb' ? 'image/jpeg' : row.mime).send(row.bytes);
 }
 
+// ---------- Online-Vorschläge ----------
+// ?q=Text[&category=ID][&artist=…]  → Vorschläge zum Eintragen (Musik, Brettspiele)
+// ?barcode=EAN[&category=ID]         → Produkt zum gescannten Code
+const subLine = (s) => [s.attrs.artist, s.attrs.publisher, s.attrs.year, s.hint].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' · ');
+
+function toSuggestion(cat, s, barcode = '') {
+  const split = splitSeries(cat.fields, s.title);
+  return {
+    category_id: cat.id,
+    title: split.title,
+    data: cleanData(cat.fields, { ...applyAttrs(cat.fields, s.attrs), ...split.data }),
+    barcode: barcode || '',
+    sub: subLine(s),
+    source: s.source
+  };
+}
+
+router.get('/lookup', wrap(async (req, res) => {
+  const cats = await db.many(`SELECT ${CAT_COLS} FROM categories ORDER BY sort, id`);
+  const preferred = cats.find(c => c.id === (parseInt(req.query.category, 10) || 0)) || null;
+  const suggestions = [], notes = [];
+  const settle = async (label, promise, onOk) => {
+    try { onOk(await promise); } catch (e) {
+      if (!e.busy) console.error(`Lookup ${label}:`, e.message);
+      notes.push(e.limit || e.busy ? e.message : `${label} ist gerade nicht erreichbar`);
+    }
+  };
+
+  if (req.query.barcode !== undefined) {
+    const code = normalizeBarcode(req.query.barcode);
+    if (!code) return bad(res, 'Barcode ungültig');
+    const musicCat = preferred && preferred.lookup === 'music' ? preferred : cats.find(c => c.lookup === 'music');
+    const tasks = [];
+    if (musicCat && (!preferred || preferred.lookup === 'music')) {
+      tasks.push(settle('MusicBrainz', lookup.musicBarcode(code), list => list.forEach(s => suggestions.push(toSuggestion(musicCat, s, code)))));
+    }
+    await Promise.all(tasks);
+    // Produktdatenbank nur, wenn die Musikdatenbank nichts kennt – das Tageskontingent ist klein
+    if (!suggestions.length) {
+      await settle('Produktdatenbank', lookup.productBarcode(code), list => {
+        for (const s of list) {
+          const cat = preferred || guessCategory(cats, s) || cats[0];
+          if (cat) suggestions.push(toSuggestion(cat, s, code));
+        }
+      });
+    }
+    return res.json({ barcode: code, variants: barcodeVariants(code), suggestions, notes });
+  }
+
+  const q = str(req.query.q, 120);
+  if (q.length < 3) return res.json({ suggestions, notes });
+  // Ohne Kategorie (Suche auf der Startseite): je Quelle die passendste Kategorie
+  const firstOf = kind => {
+    const list = cats.filter(c => c.lookup === kind);
+    return (kind === 'boardgame' && list.find(c => /brett|board|gesellschaft/i.test(c.name))) || list[0];
+  };
+  const targets = preferred ? [preferred] : ['music', 'boardgame'].map(firstOf).filter(Boolean);
+  await Promise.all(targets.map(cat => {
+    if (cat.lookup === 'music') {
+      return settle('MusicBrainz', lookup.musicSearch(q, preferred ? str(req.query.artist, 120) : ''), list => list.forEach(s => suggestions.push(toSuggestion(cat, s))));
+    }
+    if (cat.lookup === 'boardgame') {
+      return settle('Spieledatenbank', lookup.gameSearch(q), list => list.forEach(s => suggestions.push(toSuggestion(cat, s))));
+    }
+    return null;
+  }));
+  res.json({ suggestions, notes });
+}));
+
 // ---------- Export ----------
 router.get('/export.csv', wrap(async (req, res) => {
   const cats = await db.many('SELECT id, name, title_label, fields FROM categories ORDER BY sort, id');
-  const items = await db.many('SELECT category_id, title, data, status, qty, note, created_at FROM items ORDER BY category_id, title');
+  const items = await db.many('SELECT category_id, title, data, status, qty, note, barcode, created_at FROM items ORDER BY category_id, title');
   const byId = new Map(cats.map(c => [c.id, c]));
-  const rows = [['Kategorie', 'Titel', 'Zusatz', 'Status', 'Anzahl', 'Details', 'Notiz', 'Angelegt']];
+  const rows = [['Kategorie', 'Titel', 'Zusatz', 'Status', 'Anzahl', 'Details', 'Notiz', 'Barcode', 'Angelegt']];
   for (const it of items) {
     const c = byId.get(it.category_id);
     const main = c.fields.find(f => f.main);
@@ -224,7 +301,7 @@ router.get('/export.csv', wrap(async (req, res) => {
       .join(', ');
     rows.push([
       c.name, it.title, main ? display(main, it.data[main.key]) : '',
-      it.status === 'wish' ? 'Wunschliste' : 'Vorhanden', it.qty, details, it.note,
+      it.status === 'wish' ? 'Wunschliste' : 'Vorhanden', it.qty, details, it.note, it.barcode,
       new Date(it.created_at).toISOString().slice(0, 10)
     ]);
   }
@@ -247,8 +324,8 @@ async function seed() {
   for (let i = 0; i < presets.length; i++) {
     const p = presets[i];
     await db.q(
-      'INSERT INTO categories (slug, name, icon, title_label, fields, sort) VALUES ($1, $2, $3, $4, $5, $6)',
-      [p.slug, p.name, p.icon, p.title_label, JSON.stringify(cleanFields(p.fields)), i + 1]
+      'INSERT INTO categories (slug, name, icon, title_label, fields, lookup, sort) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+      [p.slug, p.name, p.icon, p.title_label, JSON.stringify(cleanFields(p.fields)), p.lookup || '', i + 1]
     );
   }
   console.log('Standard-Kategorien angelegt');
