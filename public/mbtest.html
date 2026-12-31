@@ -1,20 +1,21 @@
 <!doctype html><meta charset="utf-8"><title>MB-Test</title><body><pre id="out">läuft …</pre><script>
 (async () => {
   const out = document.getElementById('out'); const lines = [];
-  const urls = {
-    suche: 'https://musicbrainz.org/ws/2/release-group?fmt=json&limit=12&query=' + encodeURIComponent('(releasegroup:pink OR artist:pink) AND (releasegroup:floyd OR artist:floyd) AND (releasegroup:wal* OR artist:wal*)'),
-    suche_kuenstler: 'https://musicbrainz.org/ws/2/release-group?fmt=json&limit=12&query=' + encodeURIComponent('releasegroup:rumou* AND artist:fleetwood AND artist:mac'),
-    barcode: 'https://musicbrainz.org/ws/2/release?fmt=json&limit=5&query=' + encodeURIComponent('barcode:(888837168618 OR 0888837168618)')
-  };
-  for (const [k, u] of Object.entries(urls)) {
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const it = 'https://itunes.apple.com/search?media=music&entity=album&country=DE&limit=6&term=';
+  for (const [k, u] of Object.entries({ itunes_frei: it + encodeURIComponent('pink floyd wall'), itunes_titel: it + encodeURIComponent('abbey roa') })) {
     try {
-      const res = await fetch(u, { headers: { Accept: 'application/json' } });
-      const d = await res.json();
-      const l = d['release-groups'] || d.releases || [];
-      lines.push(k + ': HTTP ' + res.status + ', ' + l.length + ' Treffer: ' + l.slice(0, 4).map(r => r.title + ' / ' + (r['artist-credit'] || []).map(a => a.name).join('+') + ' / ' + (r['first-release-date'] || r.date || '') + ' / ' + (r['primary-type'] || (r.media || []).map(m => m.format).join('+'))).join(' | '));
+      const res = await fetch(u); const d = await res.json();
+      lines.push(k + ': HTTP ' + res.status + ', ' + d.resultCount + ' Treffer: ' + d.results.slice(0, 4).map(r => r.collectionName + ' / ' + r.artistName + ' / ' + String(r.releaseDate).slice(0, 4)).join(' | '));
     } catch (e) { lines.push(k + ': FEHLER ' + e.message); }
-    await new Promise(r => setTimeout(r, 1200));
   }
+  const mb = 'https://musicbrainz.org/ws/2/release-group?fmt=json&limit=12&query=' + encodeURIComponent('(releasegroup:pink OR artist:pink) AND (releasegroup:floyd OR artist:floyd) AND (releasegroup:wal* OR artist:wal*)');
+  const codes = [];
+  for (let i = 0; i < 6; i++) {
+    try { const res = await fetch(mb, { headers: { Accept: 'application/json' } }); codes.push(res.status); if (res.ok) { const d = await res.json(); lines.push('mb_suche Treffer: ' + d['release-groups'].slice(0, 3).map(r => r.title).join(' | ')); break; } } catch (e) { codes.push('ERR'); }
+    await sleep(1200);
+  }
+  lines.push('mb_suche Versuche: ' + codes.join(', '));
   out.textContent = lines.join('\n') + '\nFERTIG';
 })();
 </script>
