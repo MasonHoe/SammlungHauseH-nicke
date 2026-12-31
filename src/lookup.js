@@ -10,8 +10,8 @@
 // - Brett- und Kartenspiele: BoardGameGeek mit Token (BGG_TOKEN), sonst Wikidata
 //   Kennt MusicBrainz den Code nicht, fragt der Server iTunes und Deezer nach dem Album zu diesem Code.
 // - Barcodes allgemein: UPCitemdb, kostenloser Zugang ohne Schlüssel (100 Abfragen pro Tag und IP).
-//   Auch das fragt zuerst der Browser ab: über die geteilte Server-IP war das Tageslimit schon beim
-//   ersten Versuch aufgebraucht. Der Server ist nur noch die Rückfallebene.
+//   Unzuverlässig: Das Limit gilt für die IP, die sich der Server mit anderen teilt (am 31.12.2026 war es
+//   schon beim ersten Versuch aufgebraucht), und aus dem Browser lässt sich UPCitemdb nicht abfragen (kein CORS).
 
 const { barcodeVariants, cleanProductTitle, str } = require('./lib');
 
@@ -167,7 +167,6 @@ function mapProduct(body) {
   }).filter(s => s.title);
 }
 
-/** Rückfallebene, falls der Browser die Produktdatenbank nicht erreicht. */
 function productBarcode(code) {
   return cached(`upc:${code}`, async () => {
     try {
@@ -293,5 +292,5 @@ async function selfTest() {
 
 module.exports = {
   albumSearch, albumBarcode, itunesUpc, deezerUpc, cleanAlbumTitle, musicBarcodeUrl, mapMusic,
-  productUrl, mapProduct, productBarcode, gameSearch, selfTest, mapRelease, words
+  mapProduct, productBarcode, gameSearch, selfTest, mapRelease, words
 };

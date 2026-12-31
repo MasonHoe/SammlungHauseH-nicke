@@ -180,32 +180,26 @@ function bindSearch(onChange, cat = null) {
 const hasLookup = () => S.cats.some(c => c.lookup);
 const barcodeVariants = code => (code.length === 12 ? [code, '0' + code] : code.length === 13 && code[0] === '0' ? [code, code.slice(1)] : [code]);
 
-// MusicBrainz und die Produktdatenbank fragt der Browser selbst ab (der Server liefert nur die Adresse):
-// Beide begrenzen pro IP, und der Server teilt sich seine mit vielen anderen.
-const TASK_URLS = ['https://musicbrainz.org/ws/2/', 'https://api.upcitemdb.com/prod/trial/lookup?'];
-async function taskGet(t) {
-  if (!TASK_URLS.some(u => t.url.startsWith(u))) throw new Error('Unerwartete Adresse');
-  for (let i = 0; i < (t.kind === 'upc' ? 1 : 4); i++) {
-    const res = await fetch(t.url, { headers: { Accept: 'application/json' } });
+// Barcodes von Platten fragt der Browser selbst bei MusicBrainz ab (der Server liefert nur die Adresse):
+// Die Datenbank drosselt pro IP, und der Server teilt sich seine mit vielen anderen.
+async function mbGet(url) {
+  if (!url.startsWith('https://musicbrainz.org/ws/2/')) throw new Error('Unerwartete Adresse');
+  for (let i = 0; i < 4; i++) {
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
     if (res.ok) return res.json();
-    if (t.kind === 'upc' && (res.status === 404 || res.status === 400)) return { items: [] }; // unbekannter Code
     if (res.status !== 503) break;
     await new Promise(r => setTimeout(r, 1200));
   }
-  throw new Error('Quelle antwortet gerade nicht');
+  throw new Error('MusicBrainz antwortet gerade nicht');
 }
 
 async function runTasks(r, barcode = '') {
-  r.failed = false;
   for (const t of r.tasks || []) {
     try {
-      const body = await taskGet(t);
+      const body = await mbGet(t.url);
       const m = await api('/lookup/map', { method: 'POST', body: { kind: t.kind, category_id: t.category_id, body, barcode } });
       r.suggestions.unshift(...m.suggestions);
-    } catch {
-      r.failed = true;
-      if (t.kind !== 'upc') r.notes.push('MusicBrainz ist gerade nicht erreichbar');
-    }
+    } catch { r.notes.push('MusicBrainz ist gerade nicht erreichbar'); }
   }
   return r;
 }
@@ -213,18 +207,13 @@ async function runTasks(r, barcode = '') {
 const lookupText = (q, { catId = null, artist = '' } = {}) =>
   api(`/lookup?q=${encodeURIComponent(q)}${catId ? `&category=${catId}` : ''}${artist ? `&artist=${encodeURIComponent(artist)}` : ''}`).then(r => runTasks(r));
 
-// Barcode: MusicBrainz (Browser) → iTunes/Deezer (Server) → Produktdatenbank (Browser, notfalls Server)
+// Barcode: MusicBrainz (Browser) → iTunes/Deezer → Produktdatenbank (beides Server)
 async function lookupBarcode(code, catId = null) {
   const base = `/lookup?barcode=${code}${catId ? `&category=${catId}` : ''}`;
-  const notes = [];
   let r = await runTasks(await api(base), code);
-  notes.push(...r.notes);
+  const notes = [...r.notes];
   if (!r.suggestions.length && r.next === 'fallback') {
-    r = await runTasks(await api(`${base}&step=fallback`), code);
-    notes.push(...r.notes);
-  }
-  if (!r.suggestions.length && r.next === 'product' && r.failed) {
-    r = await api(`${base}&step=product`);
+    r = await api(`${base}&step=fallback`);
     notes.push(...r.notes);
   }
   return { ...r, notes: r.suggestions.length ? [] : [...new Set(notes)] };

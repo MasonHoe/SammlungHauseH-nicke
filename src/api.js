@@ -266,16 +266,12 @@ router.get('/lookup', wrap(async (req, res) => {
       tasks.push({ kind: 'mb-barcode', category_id: musicCat.id, url: lookup.musicBarcodeUrl(code) });
       return done({ next: 'fallback' });
     }
-    // 2. Album zum Code bei iTunes/Deezer, sonst Produktdatenbank – ebenfalls zuerst über den Browser
-    if (step === 'first' || step === 'fallback') {
-      if (music) {
-        await settle('Musikdatenbank', lookup.albumBarcode(code), list => list.forEach(s => suggestions.push(toSuggestion(musicCat, s, code))));
-        if (suggestions.length) return done();
-      }
-      tasks.push({ kind: 'upc', category_id: preferred ? preferred.id : null, url: lookup.productUrl(code) });
-      return done({ next: 'product' });
+    // 2. Album zum Code bei iTunes/Deezer
+    if (music) {
+      await settle('Musikdatenbank', lookup.albumBarcode(code), list => list.forEach(s => suggestions.push(toSuggestion(musicCat, s, code))));
+      if (suggestions.length) return done();
     }
-    // 3. Rückfallebene: Produktdatenbank vom Server aus
+    // 3. Produktdatenbank (nur vom Server aus möglich: sie erlaubt keine Abfragen aus dem Browser)
     await settle('Produktdatenbank', lookup.productBarcode(code), list => list.forEach(s => suggestions.push(productSuggestion(cats, preferred, s, code))));
     if (!suggestions.length) console.log(`Lookup Barcode ${code}: nichts gefunden${notes.length ? ` (${notes.join('; ')})` : ''}`);
     return done();
@@ -301,18 +297,11 @@ router.get('/lookup', wrap(async (req, res) => {
   res.json({ suggestions, notes, tasks });
 }));
 
-// Antworten, die der Browser selbst geholt hat (MusicBrainz, UPCitemdb), auf die Felder der Kategorie abbilden
+// Antwort von MusicBrainz (vom Browser geholt) auf die Felder der Kategorie abbilden
 router.post('/lookup/map', wrap(async (req, res) => {
-  const cats = await db.many(`SELECT ${CAT_COLS} FROM categories ORDER BY sort, id`);
-  const cat = cats.find(c => c.id === (parseInt(req.body.category_id, 10) || 0)) || null;
-  const code = normalizeBarcode(req.body.barcode);
-  if (req.body.kind === 'upc') {
-    if (!cats.length) return res.json({ suggestions: [] });
-    const list = lookup.mapProduct(req.body.body);
-    if (!list.length) console.log(`Lookup Barcode ${code}: nichts gefunden`);
-    return res.json({ suggestions: list.map(s => productSuggestion(cats, cat, s, code)) });
-  }
+  const cat = await db.one(`SELECT ${CAT_COLS} FROM categories WHERE id = $1`, [parseInt(req.body.category_id, 10) || 0]);
   if (!cat) return bad(res, 'Kategorie nicht gefunden', 404);
+  const code = normalizeBarcode(req.body.barcode);
   res.json({ suggestions: lookup.mapMusic(req.body.kind, req.body.body).map(s => toSuggestion(cat, s, code)) });
 }));
 
