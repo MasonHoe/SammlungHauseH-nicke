@@ -15,6 +15,7 @@ Hauptzweck: unterwegs nachsehen, ob etwas schon da ist.
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
 | `APP_PASSWORD` | optional. Ohne diese Variable wird das Passwort beim ersten Öffnen in der App festgelegt (scrypt-Hash in `settings`) und ist im Setup änderbar |
 | `SESSION_SECRET` | optional, sonst einmalig erzeugt und in `settings` gespeichert |
+| `IMPORT_JSON` | optional: einmaliger Import einer Liste beim Start (Format in `src/import.js`); jede `id` läuft nur einmal, vorhandene Titel werden übersprungen |
 | `BGG_TOKEN` | optional, schaltet BoardGameGeek statt Wikidata für Spiele-Vorschläge ein |
 
 ## Kernkonzepte

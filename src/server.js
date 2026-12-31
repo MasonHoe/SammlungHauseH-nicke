@@ -38,6 +38,7 @@ const failed = ip => { const f = fails.get(ip); fails.set(ip, { n: (f ? f.n : 0)
 async function start() {
   await db.migrate();
   await seed();
+  await require('./import').importFromEnv();
   stored = await db.getSetting('password');
   let secret = process.env.SESSION_SECRET || (await db.getSetting('session_secret'));
   if (!secret) {
