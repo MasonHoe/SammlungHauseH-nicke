@@ -134,23 +134,6 @@ async function start() {
     setTimeout(() => require('./lookup').selfTest()
       .then(r => console.log('Online-Quellen:', JSON.stringify(r)))
       .catch(e => console.error('Online-Quellen:', e.message)), 5000);
-    setTimeout(async () => { // DIAG (vorübergehend)
-      const out = {};
-      for (const [k, u] of Object.entries({
-        itunes_frei: 'https://itunes.apple.com/search?media=music&entity=album&country=DE&limit=6&term=' + encodeURIComponent('pink floyd wall'),
-        itunes_titel: 'https://itunes.apple.com/search?media=music&entity=album&country=DE&limit=6&term=' + encodeURIComponent('rumours'),
-        itunes_upc: 'https://itunes.apple.com/lookup?upc=888837168618&country=DE'
-      })) {
-        try {
-          const res = await fetch(u, { signal: AbortSignal.timeout(8000) });
-          const t = await res.text();
-          let info = t.slice(0, 120);
-          try { info = JSON.parse(t).results.slice(0, 4).map(r => `${r.collectionName} / ${r.artistName} / ${String(r.releaseDate).slice(0, 4)} / ${r.collectionType}`).join(' | '); } catch { /* roh */ }
-          out[k] = `${res.status}: ${info}`;
-        } catch (e) { out[k] = `Fehler ${e.message}`; }
-      }
-      console.log('DIAG-IT:', JSON.stringify(out));
-    }, 9000);
   }
 }
 

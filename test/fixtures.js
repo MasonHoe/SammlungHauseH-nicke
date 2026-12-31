@@ -1,12 +1,11 @@
 // Antworten der Online-Quellen im Originalformat (gekürzt), für Tests ohne Netz.
-const releaseGroups = {
-  'release-groups': [
-    { id: 'a', score: 100, title: 'The Wall', 'primary-type': 'Album', 'first-release-date': '1979-11-30',
-      'artist-credit': [{ name: 'Pink Floyd', artist: { name: 'Pink Floyd' } }] },
-    { id: 'b', score: 90, title: 'The Wall', 'primary-type': 'Album', 'first-release-date': '1979',
-      'artist-credit': [{ name: 'Pink Floyd', artist: { name: 'Pink Floyd' } }] },
-    { id: 'c', score: 80, title: 'Watch the Throne', 'primary-type': 'Album', 'first-release-date': '2011-08-08',
-      'artist-credit': [{ name: 'JAY‐Z', joinphrase: ' & ', artist: { name: 'JAY‐Z' } }, { name: 'Kanye West', artist: { name: 'Kanye West' } }] }
+const itunes = {
+  resultCount: 4,
+  results: [
+    { wrapperType: 'collection', collectionType: 'Album', artistName: 'Pink Floyd', collectionName: 'The Wall', releaseDate: '1979-11-30T08:00:00Z' },
+    { wrapperType: 'collection', collectionType: 'Album', artistName: 'Pink Floyd', collectionName: 'The Wall (Remastered) [Deluxe Edition]', releaseDate: '1979-11-30T08:00:00Z' },
+    { wrapperType: 'collection', collectionType: 'Album', artistName: 'JAY‐Z & Kanye West', collectionName: 'Watch the Throne (Deluxe)', releaseDate: '2011-08-08T07:00:00Z' },
+    { wrapperType: 'collection', collectionType: 'Album', artistName: 'Awesome', collectionName: 'Rumours - Single', releaseDate: '1997-01-01T08:00:00Z' }
   ]
 };
 const releases = {
@@ -45,7 +44,7 @@ function mockFetch(log = []) {
     const u = String(url);
     log.push(u);
     const json = body => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
-    if (u.includes('musicbrainz.org/ws/2/release-group')) return json(releaseGroups);
+    if (u.includes('itunes.apple.com/search')) return json(itunes);
     if (u.includes('musicbrainz.org/ws/2/release')) return json(u.includes('0888837168618') || u.includes('888837168618') ? releases : { releases: [] });
     if (u.includes('upcitemdb.com')) return u.includes('4002051692698') ? json(upc) : { ok: false, status: 404, json: async () => ({}) };
     if (u.includes('wbsearchentities')) return json(wdSearch);
@@ -55,4 +54,4 @@ function mockFetch(log = []) {
   };
 }
 
-module.exports = { mockFetch, releaseGroups, releases };
+module.exports = { mockFetch, itunes, releases };

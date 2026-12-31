@@ -1,12 +1,14 @@
-// Online-Vorschläge: Musik (MusicBrainz), Brettspiele (BoardGameGeek mit Token, sonst Wikidata),
-// Barcodes allgemein (UPCitemdb, kostenloser Zugang ohne Schlüssel, 100 Abfragen pro Tag und IP).
-// Jede Quelle liefert einheitlich { title, attrs, hint, source } – die Zuordnung zu den Feldern
-// einer Kategorie macht lib.applyAttrs.
+// Online-Vorschläge. Jede Quelle liefert einheitlich { title, attrs, hint, source } – die Zuordnung
+// zu den Feldern einer Kategorie macht lib.applyAttrs.
 //
-// MusicBrainz wird NICHT vom Server abgefragt: Railway teilt sich ausgehende IP-Adressen, und
-// MusicBrainz drosselt pro IP (gemessen: rund drei von vier Anfragen kamen mit 503 zurück).
-// Der Server baut deshalb nur die Abfrage-URL, der Browser holt die Antwort selbst (CORS ist
-// erlaubt, gezählt wird dann die IP des Geräts) und schickt sie zum Zuordnen an /api/lookup/map.
+// - Alben beim Tippen: iTunes Search API (ohne Schlüssel; findet auch „pink floyd wall“ und halbe Wörter)
+// - Platten per Barcode: MusicBrainz (liefert Label und Format). Die Abfrage macht der Browser selbst:
+//   MusicBrainz drosselt pro IP und der Server teilt sich seine mit anderen. Der Server baut nur die
+//   Adresse und ordnet die Antwort zu (/api/lookup/map).
+//   Die Textsuche von MusicBrainz kam im Test (31.12.2026) von Server und Browser meist mit 503 zurück,
+//   deshalb läuft das Tippen über iTunes.
+// - Brett- und Kartenspiele: BoardGameGeek mit Token (BGG_TOKEN), sonst Wikidata
+// - Barcodes allgemein: UPCitemdb, kostenloser Zugang ohne Schlüssel (100 Abfragen pro Tag und IP)
 
 const { barcodeVariants, cleanProductTitle } = require('./lib');
 
@@ -44,15 +46,6 @@ const words = q => String(q ?? '').toLowerCase().replace(/[+\-&|!(){}[\]^"~*?:\\
 // ---------- MusicBrainz: Abfrage-URLs und Zuordnung ----------
 const credit = ac => (Array.isArray(ac) ? ac.map(a => `${a.name || (a.artist && a.artist.name) || ''}${a.joinphrase || ''}`).join('').trim() : '');
 
-function mapReleaseGroup(rg) {
-  return {
-    title: rg.title,
-    attrs: { artist: credit(rg['artist-credit']), year: String(rg['first-release-date'] || '').slice(0, 4) },
-    hint: rg['primary-type'] || '',
-    source: 'MusicBrainz'
-  };
-}
-
 function mapRelease(r) {
   const media = Array.isArray(r.media) ? r.media : [];
   const label = (r['label-info'] || []).map(l => l.label && l.label.name).find(Boolean) || '';
@@ -84,28 +77,36 @@ function dedupe(list, max) {
 }
 
 const MB = 'https://musicbrainz.org/ws/2';
-
-/** Alben zum getippten Text; ist der Künstler schon eingetragen, wird nur bei ihm gesucht. */
-function musicSearchUrl(q, artist = '') {
-  const w = words(q);
-  if (!w.length) return '';
-  const last = w.length - 1;
-  const parts = w.map((t, i) => {
-    const term = i === last && t.length >= 2 ? `${t}*` : t;
-    return artist ? `releasegroup:${term}` : `(releasegroup:${term} OR artist:${term})`;
-  });
-  for (const t of words(artist)) parts.push(`artist:${t}`);
-  return `${MB}/release-group?fmt=json&limit=12&query=${encodeURIComponent(parts.join(' AND '))}`;
-}
-
 const musicBarcodeUrl = code => `${MB}/release?fmt=json&limit=5&query=${encodeURIComponent(`barcode:(${barcodeVariants(code).join(' OR ')})`)}`;
 
 /** Antwort von MusicBrainz (vom Browser geholt) in Vorschläge umwandeln. */
 function mapMusic(kind, body) {
-  if (!body || typeof body !== 'object') return [];
-  if (kind === 'mb-search') return dedupe((Array.isArray(body['release-groups']) ? body['release-groups'] : []).slice(0, 25).map(mapReleaseGroup), 6);
-  if (kind === 'mb-barcode') return dedupe((Array.isArray(body.releases) ? body.releases : []).slice(0, 25).map(mapRelease), 3);
-  return [];
+  if (kind !== 'mb-barcode' || !body || typeof body !== 'object') return [];
+  return dedupe((Array.isArray(body.releases) ? body.releases : []).slice(0, 25).map(mapRelease), 3);
+}
+
+// ---------- iTunes: Alben zum getippten Text ----------
+/** „Rumours (Deluxe Edition)“ → Rumours, „X - Single“ → X mit Hinweis Single. */
+function cleanAlbumTitle(name) {
+  let title = String(name ?? '').trim(), hint = 'Album';
+  const kind = / - (Single|EP)$/i.exec(title);
+  if (kind) { hint = kind[1].toLowerCase() === 'ep' ? 'EP' : 'Single'; title = title.slice(0, kind.index); }
+  const extra = /\s*[([][^)\]]*\b(remaster(ed)?|deluxe|edition|version|expanded|anniversary|bonus|remix|mix|mono|stereo)\b[^)\]]*[)\]]/gi;
+  title = title.replace(extra, '').trim();
+  return { title: title || String(name ?? '').trim(), hint };
+}
+
+/** Ist der Künstler schon eingetragen, wird er der Suche vorangestellt. */
+function albumSearch(q, artist = '') {
+  const term = words(`${artist} ${q}`).join(' ');
+  if (term.length < 2) return Promise.resolve([]);
+  return cached(`it:${term}`, async () => {
+    const d = await getJson(`https://itunes.apple.com/search?media=music&entity=album&country=DE&limit=14&term=${encodeURIComponent(term)}`);
+    return dedupe((Array.isArray(d.results) ? d.results : []).filter(r => r.collectionName).map(r => {
+      const c = cleanAlbumTitle(r.collectionName);
+      return { title: c.title, attrs: { artist: r.artistName || '', year: String(r.releaseDate || '').slice(0, 4) }, hint: c.hint, source: 'iTunes' };
+    }), 6);
+  });
 }
 
 // ---------- UPCitemdb: Barcode → Produktname ----------
@@ -231,11 +232,15 @@ function gameSearch(q) {
 
 /** Beim Start einmal prüfen, ob die vom Server abgefragten Quellen antworten – das Ergebnis steht im Log. */
 async function selfTest() {
-  const name = `Spiele (${process.env.BGG_TOKEN ? 'BoardGameGeek' : 'Wikidata'})`;
-  try {
-    const list = await gameSearch('Catan');
-    return { [name]: list[0] ? `${list.length} Treffer, z. B. „${list[0].title}“ ${JSON.stringify(list[0].attrs)}` : 'keine Treffer' };
-  } catch (e) { return { [name]: `Fehler: ${e.message}` }; }
+  const first = list => (list[0] ? `${list.length} Treffer, z. B. „${list[0].title}“ ${JSON.stringify(list[0].attrs)}` : 'keine Treffer');
+  const out = {};
+  for (const [name, fn] of [
+    ['Alben (iTunes)', () => albumSearch('abbey roa')],
+    [`Spiele (${process.env.BGG_TOKEN ? 'BoardGameGeek' : 'Wikidata'})`, () => gameSearch('Catan')]
+  ]) {
+    try { out[name] = first(await fn()); } catch (e) { out[name] = `Fehler: ${e.message}`; }
+  }
+  return out;
 }
 
-module.exports = { musicSearchUrl, musicBarcodeUrl, mapMusic, productBarcode, gameSearch, selfTest, mapRelease, mapReleaseGroup, words };
+module.exports = { albumSearch, cleanAlbumTitle, musicBarcodeUrl, mapMusic, productBarcode, gameSearch, selfTest, mapRelease, words };

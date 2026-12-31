@@ -40,11 +40,12 @@ npm test
 - **Scanner** (`public/scan.js`): `BarcodeDetector` des Browsers, sonst die mitgelieferte zxing-Variante aus `public/vendor/` (iPhone/Safari). EAN-13, EAN-8, UPC-A/E, mit Prüfziffer. Ohne Kamera lässt sich die Nummer eintippen.
 - **Ablauf beim Scannen aus der Suche:** erst in der Sammlung nach dem Code suchen → „Haben wir schon“. Sonst `/api/lookup?barcode=…`; passt der Vorschlag zu einem Eintrag ohne Code, wird der Eintrag geöffnet und der Code zum Speichern vorgeschlagen, ansonsten ein neuer Eintrag vorbereitet.
 - **Vorschläge** (`src/lookup.js`, Route `/api/lookup`): je Kategorie einstellbar (`categories.lookup`: `''`, `music`, `boardgame`).
-  - Musik: MusicBrainz (ohne Schlüssel, höchstens 1 Anfrage/Sekunde, eigene Warteschlange)
+  - Alben beim Tippen: iTunes Search API (ohne Schlüssel)
+  - Platten per Barcode: MusicBrainz (Label, Format). Diese Abfrage macht der Browser direkt (Drosselung pro IP, der Server teilt sich seine); der Server liefert die Adresse und ordnet die Antwort zu (`/api/lookup/map`). Die MusicBrainz-Textsuche antwortete im Test meist mit 503 und wird deshalb nicht genutzt.
   - Brett- und Kartenspiele: Wikidata (ohne Schlüssel) – oder BoardGameGeek, sobald die Variable `BGG_TOKEN` gesetzt ist (Token über boardgamegeek.com/applications)
   - Barcode allgemein: UPCitemdb, kostenloser Zugang ohne Schlüssel (100 Abfragen pro Tag und IP)
 - Die Zuordnung auf die frei benannten Felder läuft über den Feldnamen (`lib.applyAttrs`: Künstler, Jahr, Label, Format, Verlag, Spieler, Dauer, Nummer).
-- Beim Start schreibt der Server einen kurzen Test der Quellen ins Log („Online-Quellen: …“); abschaltbar mit `LOOKUP_SELFTEST=0`.
+- Beim Start schreibt der Server einen kurzen Test von iTunes und Wikidata ins Log („Online-Quellen: …“); abschaltbar mit `LOOKUP_SELFTEST=0`.
 - Tests ohne Netz: `test/fixtures.js`; lokal mit Fixtures starten: `node -r ./test/mock-fetch.js src/server.js`
 
 ## Ideen für später

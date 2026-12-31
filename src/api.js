@@ -274,9 +274,7 @@ router.get('/lookup', wrap(async (req, res) => {
   const targets = preferred ? [preferred] : ['music', 'boardgame'].map(firstOf).filter(Boolean);
   await Promise.all(targets.map(cat => {
     if (cat.lookup === 'music') {
-      const url = lookup.musicSearchUrl(q, preferred ? str(req.query.artist, 120) : '');
-      if (url) tasks.push({ kind: 'mb-search', category_id: cat.id, url });
-      return null;
+      return settle('Musikdatenbank', lookup.albumSearch(q, preferred ? str(req.query.artist, 120) : ''), list => list.forEach(s => suggestions.push(toSuggestion(cat, s))));
     }
     if (cat.lookup === 'boardgame') {
       return settle('Spieledatenbank', lookup.gameSearch(q), list => list.forEach(s => suggestions.push(toSuggestion(cat, s))));

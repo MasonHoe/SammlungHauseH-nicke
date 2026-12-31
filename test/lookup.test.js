@@ -21,21 +21,15 @@ test('Barcode: Prüfziffer und Varianten', () => {
 
 const fx = require('./fixtures');
 
-test('Musik: Abfrage je Wort, letzter Begriff offen; Antwort wird zusammengefasst und zugeordnet', () => {
-  const url = lookup.musicSearchUrl('the wal');
-  assert.ok(url.startsWith('https://musicbrainz.org/ws/2/release-group?'));
-  assert.match(decodeURIComponent(url), /\(releasegroup:the OR artist:the\) AND \(releasegroup:wal\* OR artist:wal\*\)/);
-  const r = lookup.mapMusic('mb-search', fx.releaseGroups);
-  assert.deepEqual(r.map(x => x.title), ['The Wall', 'Watch the Throne']);
+test('Alben (iTunes): Künstler voran, Zusätze im Titel weg, Doppelte zusammengefasst', async () => {
+  const r = await lookup.albumSearch('the wal', 'Pink Floyd');
+  assert.match(decodeURIComponent(log.at(-1)), /term=pink floyd the wal$/);
+  assert.deepEqual(r.map(x => [x.title, x.hint]), [['The Wall', 'Album'], ['Watch the Throne', 'Album'], ['Rumours', 'Single']]);
   assert.deepEqual(r[0].attrs, { artist: 'Pink Floyd', year: '1979' });
-  assert.equal(r[1].attrs.artist, 'JAY‐Z & Kanye West');
   assert.deepEqual(lib.applyAttrs(platten.fields, r[0].attrs), { kuenstler: 'Pink Floyd', jahr: 1979 });
-});
-
-test('Musik: Sonderzeichen landen nicht in der Abfrage', () => {
-  const q = decodeURIComponent(lookup.musicSearchUrl('AC/DC: "Back" (in) black!', 'AC/DC').split('query=')[1]);
-  assert.equal(q, 'releasegroup:ac AND releasegroup:dc AND releasegroup:back AND releasegroup:in AND releasegroup:black* AND artist:ac AND artist:dc');
-  assert.equal(lookup.musicSearchUrl(' ?! '), '');
+  assert.deepEqual(lookup.cleanAlbumTitle('Abbey Road (Super Deluxe Edition) [2019 Remix & Remaster]'), { title: 'Abbey Road', hint: 'Album' });
+  assert.deepEqual(lookup.cleanAlbumTitle('Live (At Leeds)'), { title: 'Live (At Leeds)', hint: 'Album' });
+  assert.deepEqual(await lookup.albumSearch(' ?! '), []);
 });
 
 test('Musik: Barcode liefert Künstler, Jahr, Label und das passende Format', () => {
@@ -46,7 +40,7 @@ test('Musik: Barcode liefert Künstler, Jahr, Label und das passende Format', ()
   // unerwartete Eingaben vom Browser dürfen nichts kaputt machen
   assert.deepEqual(lookup.mapMusic('mb-barcode', { releases: 'x' }), []);
   assert.deepEqual(lookup.mapMusic('unsinn', fx.releases), []);
-  assert.deepEqual(lookup.mapMusic('mb-search', null), []);
+  assert.deepEqual(lookup.mapMusic('mb-barcode', null), []);
 });
 
 test('Produkt: Titel aufgeräumt, Kategorie geraten, Reihe erkannt', async () => {

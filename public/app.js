@@ -180,11 +180,11 @@ function bindSearch(onChange, cat = null) {
 const hasLookup = () => S.cats.some(c => c.lookup);
 const barcodeVariants = code => (code.length === 12 ? [code, '0' + code] : code.length === 13 && code[0] === '0' ? [code, code.slice(1)] : [code]);
 
-// MusicBrainz fragt der Browser selbst ab (der Server liefert nur die Adresse): Die Datenbank drosselt
-// pro IP, und der Server teilt sich seine mit vielen anderen.
+// Barcodes von Platten fragt der Browser selbst bei MusicBrainz ab (der Server liefert nur die Adresse):
+// Die Datenbank drosselt pro IP, und der Server teilt sich seine mit vielen anderen.
 async function mbGet(url) {
   if (!url.startsWith('https://musicbrainz.org/ws/2/')) throw new Error('Unerwartete Adresse');
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     const res = await fetch(url, { headers: { Accept: 'application/json' } });
     if (res.ok) return res.json();
     if (res.status !== 503) break;
