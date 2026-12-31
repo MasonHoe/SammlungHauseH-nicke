@@ -248,6 +248,31 @@ function gameSearch(q) {
   return cached(`game:${token ? 'bgg' : 'wd'}:${text.toLowerCase()}`, async () => dedupe(token ? await bggSearch(text, token) : await wikidataSearch(text), 6));
 }
 
+// DIAG (vorübergehend): welche Abfrageform verträgt die MusicBrainz-Suche?
+async function diag() {
+  const variants = {
+    A_or_nowild: '(releasegroup:abbey OR artist:abbey) AND (releasegroup:road OR artist:road)',
+    B_or_wild: '(releasegroup:abbey OR artist:abbey) AND (releasegroup:road* OR artist:road*)',
+    C_plain: 'abbey road',
+    D_field_wild: 'releasegroup:abbey AND releasegroup:roa*',
+    E_plain_wild: 'abbey roa*',
+    F_artist_field: 'releasegroup:wall AND artist:pink AND artist:floyd',
+    G_mixed_plain: 'pink floyd wall'
+  };
+  const out = {};
+  for (const [k, q] of Object.entries(variants)) {
+    await sleep(1300);
+    try {
+      const res = await fetch(`https://musicbrainz.org/ws/2/release-group?fmt=json&limit=5&query=${encodeURIComponent(q)}`, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(12000) });
+      const body = await res.text();
+      let info = body.slice(0, 160);
+      try { const d = JSON.parse(body); if (d['release-groups']) info = d['release-groups'].slice(0, 3).map(r => `${r.title} – ${credit(r['artist-credit'])}`).join(' | '); } catch { /* Rohtext */ }
+      out[k] = `${res.status}: ${info}`;
+    } catch (e) { out[k] = `Fehler ${e.message}`; }
+  }
+  return out;
+}
+
 /** Beim Start einmal prüfen, ob die Quellen antworten – das Ergebnis steht im Log. */
 async function selfTest() {
   const first = list => (list[0] ? `${list.length} Treffer, z. B. „${list[0].title}“ ${JSON.stringify(list[0].attrs)}` : 'keine Treffer');
@@ -262,4 +287,4 @@ async function selfTest() {
   return out;
 }
 
-module.exports = { musicSearch, musicBarcode, productBarcode, gameSearch, selfTest, mapRelease, mapReleaseGroup, words };
+module.exports = { musicSearch, musicBarcode, productBarcode, gameSearch, selfTest, diag, mapRelease, mapReleaseGroup, words };

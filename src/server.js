@@ -134,6 +134,7 @@ async function start() {
     setTimeout(() => require('./lookup').selfTest()
       .then(r => console.log('Online-Quellen:', JSON.stringify(r)))
       .catch(e => console.error('Online-Quellen:', e.message)), 5000);
+    setTimeout(() => require('./lookup').diag().then(r => console.log('DIAG-MB:', JSON.stringify(r))).catch(() => {}), 12000);
   }
 }
 
